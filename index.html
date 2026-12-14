@@ -13,6 +13,7 @@
 <title>Eureka！灵感记事本</title>
 <style>html{background:#F2EFE8} @media (prefers-color-scheme:dark){html{background:#0E0E0C}}</style>
 <link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/daily.css">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
@@ -45,6 +46,29 @@
     </div>
     <button type="button" id="pill" class="pill" aria-label="查看进度"></button>
   </header>
+
+  <section class="card rituals" id="rituals" aria-labelledby="ritKicker">
+    <div class="rit-top">
+      <div>
+        <p class="kicker" id="ritKicker">今天的仪式</p>
+        <h2 id="ritCount">0/4</h2>
+      </div>
+      <div class="rit-ring" id="ritRing"></div>
+    </div>
+    <ul id="ritList" class="rit-list"></ul>
+    <p class="meta rit-note" id="ritNote"></p>
+  </section>
+
+  <section class="card week-banner" id="weekBanner" hidden>
+    <p class="kicker">新的一周</p>
+    <p class="meta">看一眼上周走了几条路，想想这周哪件事的最小版本要调一调。</p>
+    <button type="button" id="weekGo" class="btn soft block">看上周小结</button>
+  </section>
+
+  <section class="card upcoming" id="upcoming" hidden>
+    <h2 class="card-title">接下来 7 天</h2>
+    <ul id="upList"></ul>
+  </section>
 
   <section class="card hero" id="pick">
     <div class="hero-top" id="heroTop">
@@ -100,6 +124,42 @@
       <p class="sub">做完会留下来。断了一天，也没关系。</p>
     </div>
   </header>
+  <section class="card vision-card">
+    <div class="hero-top">
+      <p class="kicker">想成为的我</p>
+      <button type="button" id="visionEdit" class="text-btn">写一写</button>
+    </div>
+    <p id="visionText" class="vision-text"></p>
+    <p id="visionVotes" class="meta"></p>
+  </section>
+  <section class="card">
+    <h2 class="card-title">每条路走了多少次</h2>
+    <ul id="pathList" class="path-list"></ul>
+  </section>
+  <section class="card">
+    <h2 class="card-title">刷手机这条路</h2>
+    <p id="gateRoad" class="road-line"></p>
+    <p id="gateToday" class="meta"></p>
+    <div id="gateBars" class="gate-bars" aria-label="最近 8 周：浅色是放行去刷，深色是转去做事或关掉" hidden></div>
+  </section>
+  <section class="metrics" aria-label="硬仗">
+    <div><b id="hardWeek">0</b><span>本周赢了几次难的</span></div>
+    <div><b id="hardAll">0</b><span>一共赢了几次难的</span></div>
+  </section>
+  <section class="card">
+    <h2 class="card-title">这一年</h2>
+    <div class="heat-wrap"><div id="heat" class="heat"></div></div>
+    <p id="heatNote" class="meta"></p>
+  </section>
+  <section class="card evidence">
+    <div class="hero-top">
+      <p class="kicker">为什么重复有用</p>
+      <button type="button" id="eviNext" class="text-btn">下一张</button>
+    </div>
+    <h3 id="eviTitle"></h3>
+    <p id="eviBody"></p>
+    <p id="eviSrc" class="meta"></p>
+  </section>
   <section class="card level-card">
     <div class="level-top">
       <h2 id="lv"></h2>
@@ -149,6 +209,22 @@
     <h2 class="card-title">徽章</h2>
     <div class="badges" id="badges"></div>
   </section>
+  <section class="card sync-card">
+    <h2 class="card-title">同步和提醒</h2>
+    <p id="syncLine" class="meta"></p>
+    <div id="syncLogin" hidden>
+      <label class="sr" for="syncPw">密码</label>
+      <input id="syncPw" class="sheet-input field-input" type="password" autocomplete="current-password" placeholder="密码">
+      <button type="button" id="syncGo" class="btn primary block">登录并同步</button>
+    </div>
+    <div id="syncIn" hidden>
+      <p class="meta">提醒只在过了时间还没做时发；iPhone 要先「添加到主屏幕」，从主屏幕打开再点下面的按钮。</p>
+      <div class="pair">
+        <button type="button" id="pushOn" class="btn soft">打开提醒</button>
+        <button type="button" id="syncOut" class="btn soft">退出登录</button>
+      </div>
+    </div>
+  </section>
   <section class="card backup">
     <h2 class="card-title">数据</h2>
     <p class="meta">备份是一个文件。换手机时可以恢复，以前导出的备份也能用。</p>
@@ -160,6 +236,63 @@
   </section>
 </main>
 
+<main id="viewNotes" hidden>
+  <header class="page-head">
+    <div>
+      <h1>记录</h1>
+      <p class="sub">一天一行就够。</p>
+    </div>
+  </header>
+  <section class="card">
+    <label class="card-title" for="jWin">今天的小胜利</label>
+    <input id="jWin" class="sheet-input field-input" type="text" maxlength="200" placeholder="比如：忍住没刷，做了 1 课韩语">
+    <div class="moods" id="jMoods" role="group" aria-label="今天的心情"></div>
+    <textarea id="jText" class="sheet-input" rows="3" placeholder="想多写就写。可以把「我就是没自律」改成「这条路我还走得少」。"></textarea>
+    <div id="jPastBox" hidden>
+      <p class="kicker past-k">前几天</p>
+      <ul id="jPast"></ul>
+    </div>
+  </section>
+  <section class="card">
+    <h2 class="card-title">计划</h2>
+    <div class="plan-add">
+      <input id="planText" class="sheet-input field-input" type="text" maxlength="120" placeholder="比如：组会汇报、雅思口语考试">
+      <input id="planDate" class="sheet-input field-input plan-date" type="date" aria-label="日期">
+      <button type="button" id="planAdd" class="btn soft">加上</button>
+    </div>
+  </section>
+  <section class="card list-card" aria-label="计划">
+    <ul id="planList"></ul>
+  </section>
+  <section class="card">
+    <h2 class="card-title" id="wkTitle">上周小结</h2>
+    <ul id="wkList" class="wk-list"></ul>
+    <button type="button" id="mdExport" class="btn soft block">导出 Markdown（可以贴进 Obsidian）</button>
+  </section>
+</main>
+
+<section id="gate" class="gate" role="dialog" aria-modal="true" aria-labelledby="gateApp" hidden>
+  <div class="gate-inner">
+    <p class="kicker">停一下</p>
+    <h2 id="gateApp"></h2>
+    <div id="gateTodoBox">
+      <p class="meta">今天还有这些没做，先做一件小的：</p>
+      <div id="gateTodo" class="gate-todo"></div>
+    </div>
+    <p id="gateNone" class="meta" hidden>今天的仪式都做完了。还是想想：现在真的要刷吗？</p>
+    <div id="gateChoices" class="gate-choices">
+      <button type="button" id="gateClose" class="btn primary block">关掉，不刷了</button>
+      <button type="button" id="gatePass" class="btn soft block">就刷 10 分钟</button>
+    </div>
+    <div id="gateDone" hidden>
+      <h3 class="gate-win">又赢了一次难的。</h3>
+      <p id="gateWins" class="meta"></p>
+      <p class="meta">现在可以关掉这个页面了。</p>
+      <button type="button" id="gateBack" class="btn soft block">回到 Eureka</button>
+    </div>
+  </div>
+</section>
+
 <nav class="tabbar" aria-label="视图">
   <button type="button" data-view="home" class="on" aria-current="page">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.8 12 4l8 6.8V20a1 1 0 0 1-1 1h-5.2v-5.6h-3.6V21H5a1 1 0 0 1-1-1v-9.2Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
@@ -168,6 +301,10 @@
   <button type="button" data-view="stats">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V11M12 19V5M19 19v-6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
     <span>进度</span>
+  </button>
+  <button type="button" data-view="notes">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.8h9.2L19 7.6V20a.8.8 0 0 1-.8.8H6a.8.8 0 0 1-.8-.8V4.6a.8.8 0 0 1 .8-.8ZM8.6 10h6.8M8.6 13.6h6.8M8.6 17.2h4.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span>记录</span>
   </button>
 </nav>
 
@@ -335,5 +472,7 @@
 </div>
 <script src="js/trees.js"></script>
 <script src="js/app.js"></script>
+<script src="js/daily.js"></script>
+<script src="js/sync.js"></script>
 </body>
 </html>

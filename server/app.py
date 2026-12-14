@@ -1,0 +1,390 @@
+"""Eureka web: static site + single-user sync + web push reminders.
+
+Run on the server:  uvicorn server.app:app --host 127.0.0.1 --port 8766
+Settings come from environment variables (see deploy/eureka.env.example).
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import hmac
+import json
+import logging
+import os
+import sqlite3
+import threading
+import time
+from contextlib import asynccontextmanager, closing
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
+
+log = logging.getLogger("eureka")
+
+ROOT = Path(__file__).resolve().parent.parent          # repo root: index.html, css/, js/ ...
+DATA_DIR = Path(os.environ.get("EUREKA_DATA_DIR", ROOT / "data"))
+PASSWORD = os.environ.get("EUREKA_PASSWORD", "")
+SECRET = os.environ.get("EUREKA_SECRET", "")
+ALLOWED_HOSTS = {h.strip().lower() for h in os.environ.get("EUREKA_ALLOWED_HOSTS", "eureka.lucasai.cn,127.0.0.1,localhost").split(",") if h.strip()}
+TZ = ZoneInfo(os.environ.get("EUREKA_TZ", "Asia/Shanghai"))
+PUSH_CONTACT = os.environ.get("EUREKA_PUSH_CONTACT", "https://eureka.lucasai.cn")
+PUSH_ON = os.environ.get("EUREKA_PUSH", "1") == "1"
+COOKIE = "eureka_session"
+SESSION_DAYS = 180
+MAX_DOC_BYTES = 4 * 1024 * 1024
+CATCH_ALL = os.environ.get("EUREKA_CATCH_ALL", "22:30")   # one evening reminder for anything still open
+
+# Only these files and folders of the repo are served; server/, deploy/, data/ and .git never are.
+STATIC_DIRS = {"css", "js", "splash", "icons"}
+STATIC_FILES = {
+    "index.html", "manifest.json", "sw.js", "favicon.ico", "favicon-32.png", "apple-touch-icon.png",
+    "icon-192.png", "icon-512.png", "icon-maskable-192.png", "icon-maskable-512.png",
+}
+
+_db_lock = threading.Lock()
+
+
+# ---------------------------------------------------------------- storage
+
+def db() -> sqlite3.Connection:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(DATA_DIR / "eureka.sqlite3", timeout=10)
+    con.execute("PRAGMA journal_mode=WAL")
+    return con
+
+
+def init_db() -> None:
+    with _db_lock, closing(db()) as con, con:
+        con.execute("CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK (id = 1), rev INTEGER NOT NULL, doc TEXT NOT NULL, updated_at REAL NOT NULL)")
+        con.execute("CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, sub TEXT NOT NULL, created_at REAL NOT NULL)")
+        con.execute("CREATE TABLE IF NOT EXISTS push_sent (day TEXT NOT NULL, tag TEXT NOT NULL, PRIMARY KEY (day, tag))")
+        con.execute("INSERT OR IGNORE INTO state (id, rev, doc, updated_at) VALUES (1, 0, '{}', ?)", (time.time(),))
+
+
+def read_state() -> tuple[int, dict]:
+    with closing(db()) as con:
+        rev, doc = con.execute("SELECT rev, doc FROM state WHERE id = 1").fetchone()
+    return rev, json.loads(doc)
+
+
+def write_state(base_rev: int, doc: dict) -> int | None:
+    """Save doc if nobody saved since base_rev. Returns the new rev, or None on conflict."""
+    raw = json.dumps(doc, ensure_ascii=False, separators=(",", ":"))
+    with _db_lock, closing(db()) as con, con:
+        cur = con.execute("UPDATE state SET rev = rev + 1, doc = ?, updated_at = ? WHERE id = 1 AND rev = ?", (raw, time.time(), base_rev))
+        if cur.rowcount != 1:
+            return None
+        return con.execute("SELECT rev FROM state WHERE id = 1").fetchone()[0]
+
+
+# ---------------------------------------------------------------- auth
+
+def _sign(payload: str) -> str:
+    return hmac.new(SECRET.encode(), payload.encode(), hashlib.sha256).hexdigest()
+
+
+def make_token() -> str:
+    exp = str(int(time.time()) + SESSION_DAYS * 86400)
+    return exp + "." + _sign(exp)
+
+
+def token_ok(token: str | None) -> bool:
+    if not token or not SECRET or "." not in token:
+        return False
+    exp, sig = token.split(".", 1)
+    if not exp.isdigit() or int(exp) < time.time():
+        return False
+    return hmac.compare_digest(sig, _sign(exp))
+
+
+def require_login(req: Request) -> None:
+    if not token_ok(req.cookies.get(COOKIE)):
+        raise HTTPException(401, "请先登录")
+
+
+_fails: dict[str, list[float]] = {}
+
+
+def _client_ip(req: Request) -> str:
+    peer = req.client.host if req.client else ""
+    if peer in ("127.0.0.1", "::1"):
+        parts = [p.strip() for p in (req.headers.get("x-forwarded-for") or "").split(",") if p.strip()]
+        if parts:
+            return parts[-1]
+    return peer or "?"
+
+
+def _too_many(ip: str) -> bool:
+    now = time.time()
+    recent = [t for t in _fails.get(ip, []) if now - t < 900]
+    _fails[ip] = recent
+    return len(recent) >= 8
+
+
+# ---------------------------------------------------------------- push
+
+def _vapid_paths() -> tuple[Path, Path]:
+    return DATA_DIR / "vapid_private.pem", DATA_DIR / "vapid_public.txt"
+
+
+def vapid_public_key() -> str:
+    """Create the VAPID key pair on first use; return the public key for the browser."""
+    priv, pub = _vapid_paths()
+    if not priv.exists():
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        key = ec.generate_private_key(ec.SECP256R1())
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        priv.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+        os.chmod(priv, 0o600)
+        raw = key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+        pub.write_text(base64.urlsafe_b64encode(raw).decode().rstrip("="))
+    return pub.read_text().strip()
+
+
+def send_push(payload: dict) -> int:
+    """Send to every saved subscription; drop ones the push service says are gone."""
+    from pywebpush import WebPushException, webpush
+    priv, _ = _vapid_paths()
+    vapid_public_key()
+    with closing(db()) as con:
+        subs = con.execute("SELECT endpoint, sub FROM push_subs").fetchall()
+    sent = 0
+    for endpoint, sub in subs:
+        try:
+            webpush(json.loads(sub), json.dumps(payload, ensure_ascii=False), vapid_private_key=str(priv),
+                    vapid_claims={"sub": PUSH_CONTACT}, ttl=3600)
+            sent += 1
+        except WebPushException as e:
+            code = getattr(e.response, "status_code", None)
+            if code in (404, 410):
+                with _db_lock, closing(db()) as con, con:
+                    con.execute("DELETE FROM push_subs WHERE endpoint = ?", (endpoint,))
+            else:
+                log.warning("push failed: %s", e)
+        except Exception as e:  # network trouble must not stop the scheduler
+            log.warning("push failed: %s", e)
+    return sent
+
+
+def day_key(d: datetime) -> str:
+    return d.strftime("%Y-%m-%d")
+
+
+def _mins(hhmm: str) -> int | None:
+    try:
+        h, m = hhmm.split(":")
+        v = int(h) * 60 + int(m)
+        return v if 0 <= v < 24 * 60 else None
+    except (ValueError, AttributeError):
+        return None
+
+
+def due_reminders(doc: dict, now: datetime, already: set[str]) -> list[tuple[str, dict]]:
+    """Which reminders to send now. Each habit once, only after its time and only if not done today;
+    plus one catch-all in the evening for habits whose time has passed and are still open."""
+    daily = doc.get("daily") or {}
+    if not (daily.get("settings") or {}).get("pushOn", True):
+        return []
+    habits = [h for h in daily.get("habits") or [] if isinstance(h, dict) and not h.get("archived")]
+    today = day_key(now)
+    done = (daily.get("checks") or {}).get(today) or {}
+    now_m = now.hour * 60 + now.minute
+    out: list[tuple[str, dict]] = []
+    open_past = []
+    for h in habits:
+        hid = str(h.get("id"))
+        t = _mins(h.get("time") or "")
+        if t is None or hid in done or not h.get("remind", True):
+            continue
+        if now_m >= t:
+            open_past.append(h)
+            # Late-starting server or a long sleep: don't fire a reminder hours after its time.
+            if now_m - t <= 120 and ("h:" + hid) not in already:
+                body = "最小版本就够：" + (h.get("min") or "做一点点") + "。今天任何时候做完都算。"
+                out.append(("h:" + hid, {"title": (h.get("name") or "今天的仪式") + " 还没做", "body": body, "tag": "eureka-" + hid, "url": "/"}))
+    ca = _mins(CATCH_ALL)
+    if ca is not None and now_m >= ca and "all" not in already:
+        left = [h for h in open_past if ("h:" + str(h.get("id"))) not in {t for t, _ in out}]
+        if left:
+            names = "、".join(h.get("name") or "" for h in left)
+            out.append(("all", {"title": "今天还剩 " + str(len(left)) + " 件", "body": names + "。太晚了就只做最小版本，也算今天走了这条路。", "tag": "eureka-all", "url": "/"}))
+    return out
+
+
+def reminder_tick(now: datetime | None = None) -> int:
+    now = now or datetime.now(TZ)
+    today = day_key(now)
+    with closing(db()) as con:
+        if not con.execute("SELECT 1 FROM push_subs LIMIT 1").fetchone():
+            return 0
+        already = {r[0] for r in con.execute("SELECT tag FROM push_sent WHERE day = ?", (today,))}
+    _, doc = read_state()
+    n = 0
+    for tag, payload in due_reminders(doc, now, already):
+        with _db_lock, closing(db()) as con, con:
+            con.execute("INSERT OR IGNORE INTO push_sent (day, tag) VALUES (?, ?)", (today, tag))
+        n += send_push(payload)
+    with _db_lock, closing(db()) as con, con:
+        con.execute("DELETE FROM push_sent WHERE day < ?", (day_key(now - timedelta(days=7)),))
+    return n
+
+
+async def reminder_loop() -> None:
+    while True:
+        try:
+            await asyncio.to_thread(reminder_tick)
+        except Exception:
+            log.exception("reminder tick failed")
+        await asyncio.sleep(60 - time.time() % 60 + 2)
+
+
+# ---------------------------------------------------------------- app
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    if not PASSWORD or len(SECRET) < 32:
+        log.warning("EUREKA_PASSWORD or EUREKA_SECRET (32+ chars) is not set: login is disabled")
+    task = asyncio.create_task(reminder_loop()) if PUSH_ON else None
+    yield
+    if task:
+        task.cancel()
+
+
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    host = (request.headers.get("host") or "").split(":")[0].lower()
+    if host not in ALLOWED_HOSTS:
+        return JSONResponse({"error": "bad host"}, status_code=403)
+    if request.method not in ("GET", "HEAD") and request.url.path.startswith("/api/"):
+        sfs = (request.headers.get("sec-fetch-site") or "").lower()
+        if sfs and sfs not in ("same-origin", "none"):
+            return JSONResponse({"error": "cross-site"}, status_code=403)
+        if request.headers.get("x-eureka") != "1":   # simple CSRF guard: forms can't set custom headers
+            return JSONResponse({"error": "missing header"}, status_code=403)
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("Referrer-Policy", "same-origin")
+    if request.url.path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+async def read_json(req: Request) -> dict:
+    body = await req.body()
+    if len(body) > MAX_DOC_BYTES:
+        raise HTTPException(413, "数据太大")
+    try:
+        data = json.loads(body or b"{}")
+    except ValueError:
+        raise HTTPException(400, "不是 JSON")
+    if not isinstance(data, dict):
+        raise HTTPException(400, "格式不对")
+    return data
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True}
+
+
+@app.get("/api/me")
+def me(req: Request):
+    return {"loggedIn": token_ok(req.cookies.get(COOKIE)), "loginEnabled": bool(PASSWORD and len(SECRET) >= 32)}
+
+
+@app.post("/api/login")
+async def login(req: Request):
+    ip = _client_ip(req)
+    if _too_many(ip):
+        raise HTTPException(429, "试错太多次，15 分钟后再试")
+    data = await read_json(req)
+    if not PASSWORD or len(SECRET) < 32:
+        raise HTTPException(503, "服务器还没设置密码")
+    given = str(data.get("password") or "")
+    if not hmac.compare_digest(given.encode(), PASSWORD.encode()):
+        _fails.setdefault(ip, []).append(time.time())
+        raise HTTPException(401, "密码不对")
+    resp = JSONResponse({"ok": True})
+    resp.set_cookie(COOKIE, make_token(), max_age=SESSION_DAYS * 86400, httponly=True,
+                    secure=req.headers.get("x-forwarded-proto", req.url.scheme) == "https", samesite="lax", path="/")
+    return resp
+
+
+@app.post("/api/logout")
+def logout():
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(COOKIE, path="/")
+    return resp
+
+
+@app.get("/api/state")
+def get_state(req: Request):
+    require_login(req)
+    rev, doc = read_state()
+    return {"rev": rev, "doc": doc}
+
+
+@app.put("/api/state")
+async def put_state(req: Request):
+    require_login(req)
+    data = await read_json(req)
+    doc = data.get("doc")
+    base = data.get("baseRev")
+    if not isinstance(doc, dict) or not isinstance(base, int):
+        raise HTTPException(400, "格式不对")
+    rev = write_state(base, doc)
+    if rev is None:
+        cur, cur_doc = read_state()
+        return JSONResponse({"error": "conflict", "rev": cur, "doc": cur_doc}, status_code=409)
+    return {"rev": rev}
+
+
+@app.get("/api/push/key")
+def push_key(req: Request):
+    require_login(req)
+    return {"key": vapid_public_key()}
+
+
+@app.post("/api/push/subscribe")
+async def push_subscribe(req: Request):
+    require_login(req)
+    sub = (await read_json(req)).get("sub")
+    if not isinstance(sub, dict) or not str(sub.get("endpoint", "")).startswith("https://"):
+        raise HTTPException(400, "订阅信息不对")
+    with _db_lock, closing(db()) as con, con:
+        con.execute("INSERT OR REPLACE INTO push_subs (endpoint, sub, created_at) VALUES (?, ?, ?)",
+                    (sub["endpoint"], json.dumps(sub), time.time()))
+    return {"ok": True}
+
+
+@app.post("/api/push/test")
+async def push_test(req: Request):
+    require_login(req)
+    n = await asyncio.to_thread(send_push, {"title": "Eureka", "body": "提醒已经打开。到点还没做，才会提醒你。", "tag": "eureka-test", "url": "/"})
+    return {"sent": n}
+
+
+@app.get("/{path:path}")
+def static(path: str):
+    path = path or "index.html"
+    parts = Path(path).parts
+    ok = (len(parts) == 1 and parts[0] in STATIC_FILES) or (len(parts) >= 2 and parts[0] in STATIC_DIRS)
+    target = (ROOT / path).resolve()
+    if not ok or ".." in parts or not target.is_relative_to(ROOT) or not target.is_file():
+        if "." not in parts[-1]:          # unknown page → the app
+            target = ROOT / "index.html"
+        else:
+            raise HTTPException(404, "没有这个文件")
+    headers = {"Cache-Control": "no-cache"} if target.name in ("index.html", "sw.js") else {}
+    if target.name == "sw.js":
+        headers["Service-Worker-Allowed"] = "/"
+    return FileResponse(target, headers=headers)

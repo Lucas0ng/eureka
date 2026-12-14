@@ -1,10 +1,13 @@
-const CACHE = 'eureka-v12';
+const CACHE = 'eureka-v13';
 const FILES = [
   './',
   'index.html',
   'css/app.css',
+  'css/daily.css',
   'js/app.js',
   'js/trees.js',
+  'js/daily.js',
+  'js/sync.js',
   'manifest.json',
   'favicon-32.png',
   'favicon.ico',
@@ -48,6 +51,8 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   const req = event.request;
   if (req.method !== 'GET') return;
+  // Sync and login go straight to the server, never from the cache.
+  try { if (new URL(req.url).pathname.startsWith('/api/')) return; } catch (e) { return; }
   event.respondWith(
     fetch(req).then(res => {
       try {
@@ -68,4 +73,28 @@ self.addEventListener('fetch', event => {
       return new Response('', { status: 504, statusText: 'Offline' });
     })
   );
+});
+
+// Reminders from the Eureka server ("到点还没做才提醒").
+self.addEventListener('push', event => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch (e) { data = { body: event.data ? event.data.text() : '' }; }
+  event.waitUntil(self.registration.showNotification(data.title || 'Eureka', {
+    body: data.body || '',
+    tag: data.tag || 'eureka',
+    icon: 'icon-192.png',
+    badge: 'icon-192.png',
+    data: { url: data.url || './' }
+  }));
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const url = new URL((event.notification.data && event.notification.data.url) || './', self.registration.scope).href;
+  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+    for (const c of list) {
+      if (c.url.startsWith(self.registration.scope) && 'focus' in c) return c.focus();
+    }
+    return self.clients.openWindow(url);
+  }));
 });

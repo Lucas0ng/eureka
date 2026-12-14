@@ -1,0 +1,17 @@
+# Eureka 网页版的 Caddy 站点，服务器上放在 /etc/caddy/eureka.caddy。
+# 和 Echo 同一台服务器、同一种接法：443 由 HAProxy 按域名（SNI）分流，经 PROXY 协议转进 127.0.0.1:8443。
+# /etc/caddy/Caddyfile 归机位（jiwei），它每次发布都会整份覆盖，所以不要改它；
+# 在 /etc/caddy/main.caddy 里加一行 `import /etc/caddy/eureka.caddy`（和 echo.caddy 那行放一起）。
+
+https://eureka.lucasai.cn:8443 {
+	bind 127.0.0.1
+	request_body {
+		max_size 5MB
+	}
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8766
+}
+
+http://eureka.lucasai.cn {
+	redir https://eureka.lucasai.cn{uri} permanent
+}

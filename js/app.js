@@ -641,7 +641,7 @@ function openReveal(info) {
   const ceremony = !reduceMotion();
   const epic = tree.tier === 'epic' || tree.tier === 'legendary';
   card.className = 'reveal-card tier-' + tree.tier + (ceremony ? ' is-ceremony' : '') + (epic && ceremony ? ' has-burst' : '');
-  $('revealKicker').textContent = (info.boosted ? '专注加成 · ' : '') + (tree.tier === 'common' ? '种下了一棵树' : '新的树！');
+  $('revealKicker').textContent = (info.label ? info.label + ' · ' : info.boosted ? '专注加成 · ' : '') + (tree.tier === 'common' ? '种下了一棵树' : '新的树！');
   const art = $('revealArt');
   art.replaceChildren(renderTreeSvg(tree));
   fillBurst(tree.tier);
@@ -819,6 +819,7 @@ function unlockBody() {
   if ($('codex') && !$('codex').hidden) return;
   if ($('reveal') && !$('reveal').hidden) return;
   if ($('treeCard') && !$('treeCard').hidden) return;
+  if ($('gate') && !$('gate').hidden) return;
   if (!locked) return;
   locked = false;
   document.body.classList.remove('lock');
@@ -830,6 +831,7 @@ function setView(next) {
   view = next;
   $('viewHome').hidden = next !== 'home';
   $('viewStats').hidden = next !== 'stats';
+  $('viewNotes').hidden = next !== 'notes';
   document.querySelectorAll('.tabbar button').forEach(b => {
     const on = b.dataset.view === next;
     b.classList.toggle('on', on);
@@ -1631,6 +1633,7 @@ function bind() {
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
     if (!$('reveal').hidden) { closeReveal(); return; }
+    if ($('gate') && !$('gate').hidden) return;
     if (!$('treeCard').hidden) { closeTreeCard(); return; }
     if (!$('codex').hidden) { closeCodex(); return; }
     if (!$('sheet').hidden && $('sheet').classList.contains('show')) { closeSheet(); return; }
@@ -1640,7 +1643,7 @@ function bind() {
   window.addEventListener('pageshow', onVisible);
   window.addEventListener('focus', onVisible);
   $('exp').addEventListener('click', () => {
-    const blob = new Blob([JSON.stringify({ items, st, forest })], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify({ items, st, forest, daily: window.Daily ? window.Daily.get() : undefined })], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = 'eureka-backup-' + dkey() + '.json';
@@ -1667,7 +1670,7 @@ function bind() {
       openSheet(panel => {
         panel.appendChild(el('h3', 'sheet-title', '用备份替换当前数据？'));
         panel.appendChild(el('p', 'sheet-note', hasForest
-          ? '清单、进度和森林会换成备份里的内容。'
+          ? '清单、进度和森林会换成备份里的内容。' + (pendingBackup.daily ? '每日仪式和记录也会换成备份里的。' : '每日仪式和记录不变。')
           : '清单和进度会换成备份里的内容。这份备份没有森林：对不上的树会移走，已完成的事会补种。'));
         const ok = el('button', 'btn primary block', '替换');
         const cancel = el('button', 'btn soft block', '取消');
@@ -1678,6 +1681,7 @@ function bind() {
           ensureStats();
           normalizeItems();
           if (hasForest) applyForestBackup(pendingBackup.forest);
+          if (window.Daily && pendingBackup.daily && typeof pendingBackup.daily === 'object') { window.Daily.set(pendingBackup.daily); window.Daily.save(); }
           else if (Array.isArray(pendingBackup.items)) reconcileForest();
           pickId = null;
           save();
