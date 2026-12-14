@@ -714,6 +714,29 @@
     $('gateBack').addEventListener('click', closeGate);
   }
 
+  /* ---------- skin (per device) ---------- */
+  const SKINS = ['paper', 'mono', 'warm'];
+  function getSkin() { try { const k = localStorage.getItem('eureka-skin'); return SKINS.indexOf(k) >= 0 ? k : 'paper'; } catch (e) { return 'paper'; } }
+  function setSkin(k) {
+    if (SKINS.indexOf(k) < 0) k = 'paper';
+    if (k === 'paper') document.documentElement.removeAttribute('data-skin');
+    else document.documentElement.setAttribute('data-skin', k);
+    try { localStorage.setItem('eureka-skin', k); } catch (e) { /* ignore */ }
+    document.querySelectorAll('[data-skin]').forEach(b => {
+      if (b.tagName !== 'BUTTON') return;
+      const on = b.dataset.skin === k;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+  function bindSkins() {
+    document.addEventListener('click', e => {
+      const b = e.target.closest && e.target.closest('button[data-skin]');
+      if (b) setSkin(b.dataset.skin);
+    });
+    setSkin(getSkin());
+  }
+
   /* ---------- sync card ---------- */
   function renderSync() {
     const S = window.EurekaSync ? window.EurekaSync.state : null;
@@ -855,6 +878,7 @@
     });
     bindGate();
     bindSync();
+    bindSkins();
   }
 
   window.Daily = {
