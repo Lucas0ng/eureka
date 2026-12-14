@@ -4,16 +4,18 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#F2EFE8" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0E0E0C" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F3F5EE" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0D1511" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Eureka！">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <title>Eureka！灵感记事本</title>
-<style>html{background:#F2EFE8} @media (prefers-color-scheme:dark){html{background:#0E0E0C}}</style>
+<style>html{background:#F3F5EE} @media (prefers-color-scheme:dark){html{background:#0D1511}}</style>
 <link rel="stylesheet" href="css/app.css">
 <link rel="stylesheet" href="css/daily.css">
+<link rel="stylesheet" href="css/theme.css">
+<link rel="preload" href="fonts/young-serif-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
@@ -39,22 +41,22 @@
 </head>
 <body>
 <main id="viewHome">
-  <header class="page-head">
-    <div>
-      <h1>Eureka！</h1>
-      <p id="homeSub" class="sub"></p>
-    </div>
-    <button type="button" id="pill" class="pill" aria-label="查看进度"></button>
-  </header>
-
-  <section class="card rituals" id="rituals" aria-labelledby="ritKicker">
-    <div class="rit-top">
+  <section class="band" aria-label="今天的路">
+    <header class="page-head">
       <div>
-        <p class="kicker" id="ritKicker">今天的仪式</p>
-        <h2 id="ritCount">0/4</h2>
+        <h1>Eureka！</h1>
+        <p id="homeSub" class="sub"></p>
       </div>
-      <div class="rit-ring" id="ritRing"></div>
+      <button type="button" id="pill" class="pill" aria-label="查看进度"></button>
+    </header>
+    <div class="band-body">
+      <p class="band-date" id="bandDate"></p>
+      <p class="band-count"><b id="ritCount">0/4</b><span>今天走过的路</span></p>
+      <div class="trail" id="trail"></div>
     </div>
+  </section>
+
+  <section class="card rituals" id="rituals" aria-label="今天的仪式">
     <ul id="ritList" class="rit-list"></ul>
     <p class="meta rit-note" id="ritNote"></p>
   </section>

@@ -322,18 +322,46 @@
   }
 
   /* ---------- today page ---------- */
-  function ringSvg(done, total) {
-    const c = 2 * Math.PI * 20;
-    const p = total ? done / total : 0;
-    return '<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="20" class="rr-track"/>' +
-      '<circle cx="24" cy="24" r="20" class="rr-val" stroke-dasharray="' + c.toFixed(1) + '" stroke-dashoffset="' + (c * (1 - p)).toFixed(1) + '"/></svg>';
+  /* The day as a trail: one stone per ritual in time order. Walked stones glow; the line is solid up to now. */
+  function trailSvg(list, nowMin) {
+    const W = 360, H = 116, n = list.length || 1;
+    const y = x => 62 + 20 * Math.sin((x / W) * Math.PI * 2.1 + 0.4);
+    let d = '';
+    for (let x = 0; x <= W; x += 6) d += (x ? ' L' : 'M') + x + ' ' + y(x).toFixed(1);
+    const xs = list.map((h, i) => (W * (i + 0.5)) / n);
+    // where "now" sits: after the last stone whose reminder time has passed
+    const mins = list.map(h => { const m = /^(\d+):(\d+)$/.exec(h.time || ''); return m ? +m[1] * 60 + +m[2] : null; });
+    let passed = 0;
+    mins.forEach((m, i) => { if (m !== null && nowMin >= m) passed = i + 1; });
+    const nx = passed === 0 ? Math.min(xs[0] - 26, 30) : passed >= n ? W - 14 : (xs[passed - 1] + xs[passed]) / 2;
+    const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    let out = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="今天的路：' + list.filter(h => doneToday(h.id)).length + ' 条走过了">' +
+      '<defs><clipPath id="trailWalked"><rect x="0" y="0" width="' + nx.toFixed(1) + '" height="' + H + '"/></clipPath></defs>' +
+      '<path class="tr-ahead" d="' + d + '"/>' +
+      '<path class="tr-walked" d="' + d + '" clip-path="url(#trailWalked)"/>';
+    list.forEach((h, i) => {
+      const x = xs[i], yy = y(x), done = doneToday(h.id);
+      const label = esc((h.name || '').replace(/\s*·\s*/g, ' '));
+      out += '<g class="tr-stone' + (done ? ' done' : '') + '">' +
+        (done ? '<circle class="tr-glow" cx="' + x.toFixed(1) + '" cy="' + yy.toFixed(1) + '" r="15"/>' : '') +
+        '<circle class="tr-dot" cx="' + x.toFixed(1) + '" cy="' + yy.toFixed(1) + '" r="8"/>' +
+        '<text class="tr-time" x="' + x.toFixed(1) + '" y="' + (yy - 18).toFixed(1) + '">' + esc(h.time || '') + '</text>' +
+        '<text class="tr-name" x="' + x.toFixed(1) + '" y="' + (yy + 28).toFixed(1) + '">' + label + '</text></g>';
+    });
+    out += '<circle class="tr-now" cx="' + nx.toFixed(1) + '" cy="' + y(nx).toFixed(1) + '" r="4.5"/></svg>';
+    return out;
+  }
+  function bandDate() {
+    const d = new Date();
+    return (d.getMonth() + 1) + '月' + d.getDate() + '日，周' + '日一二三四五六'[d.getDay()];
   }
   function renderToday() {
     const list = habits();
     const done = list.filter(h => doneToday(h.id)).length;
-    $('ritCount').textContent = done + '/' + list.length;
-    $('ritRing').innerHTML = ringSvg(done, list.length);
+    $('ritCount').replaceChildren(document.createTextNode(String(done)), el('small', '', '/' + list.length));
     const now = nowMinutes();
+    $('trail').innerHTML = trailSvg(list, now);
+    $('bandDate').textContent = bandDate();
     const late = now >= 22 * 60;
     $('ritNote').textContent = done === list.length && list.length
       ? '今天的几条路都走过了。'
@@ -352,8 +380,8 @@
       copy.appendChild(el('span', 'title', h.name));
       const n = daysOf(h.id).length;
       let tag;
-      if (rec) tag = '这条路走了 ' + n + ' 次' + (rec.hard ? ' · 有点难' : '') + (rec.qty ? ' · ' + rec.qty + (h.unit || '') : '');
-      else tag = '最小：' + (h.min || '做一点') + (h.time ? ' · ' + h.time + ' 提醒' : '');
+      if (rec) tag = '这条路走了 ' + n + ' 次' + (rec.hard ? '，有点难' : '') + (rec.qty ? '，' + rec.qty + (h.unit || '') : '');
+      else tag = (h.time ? h.time + ' 提醒，' : '') + '最小：' + (h.min || '做一点');
       copy.appendChild(el('span', 'tag', tag));
       main.appendChild(copy);
       li.appendChild(main);
@@ -427,7 +455,7 @@
       const q = totalQty(h.id);
       if (q && h.unit) bits.push('累计 ' + (Math.round(q * 10) / 10) + ' ' + h.unit);
       bits.push(n < HABIT_GOAL ? '平均约 66 天才变自动，现在第 ' + n + ' 天' : '已经走过 66 天，很可能快成自动了');
-      li.appendChild(el('p', 'meta', bits.join(' · ')));
+      li.appendChild(el('p', 'meta', bits.join('，')));
       ul.appendChild(li);
     });
     // phone road
@@ -543,7 +571,7 @@
       const copy = el('div', 'copy');
       copy.appendChild(el('span', 'title', p.text));
       const overdue = !p.done && p.date && p.date < t;
-      copy.appendChild(el('span', 'tag' + (overdue ? ' soft-warn' : ''), p.date ? dayLabel(p.date) + (overdue ? ' · 日期过了，可以改一下' : '') : '没定日期'));
+      copy.appendChild(el('span', 'tag' + (overdue ? ' soft-warn' : ''), p.date ? dayLabel(p.date) + (overdue ? '，日期过了，可以改一下' : '') : '没定日期'));
       li.appendChild(copy);
       const del = el('button', 'icon-btn quiet', '×');
       del.dataset.act = 'del';
@@ -697,7 +725,7 @@
     else if (!S.loggedIn) line.textContent = '登录后，手机和电脑的数据会同步，拦截页和主页也共用一份数据。';
     else if (S.busy) line.textContent = '正在同步…';
     else if (S.error) line.textContent = S.error;
-    else if (S.last) { const d = new Date(S.last); line.textContent = '已同步 · ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+    else if (S.last) { const d = new Date(S.last); line.textContent = '已同步，' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
     else line.textContent = '已登录';
   }
   function bindSync() {
