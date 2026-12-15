@@ -1,11 +1,10 @@
-const CACHE = 'eureka-v14';
+const CACHE = 'eureka-v15';
 const FILES = [
   './',
   'index.html',
   'css/app.css',
   'css/daily.css',
   'css/theme.css',
-  'fonts/young-serif-latin.woff2',
   'js/app.js',
   'js/trees.js',
   'js/daily.js',

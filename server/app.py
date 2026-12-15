@@ -39,7 +39,7 @@ MAX_DOC_BYTES = 4 * 1024 * 1024
 CATCH_ALL = os.environ.get("EUREKA_CATCH_ALL", "22:30")   # one evening reminder for anything still open
 
 # Only these files and folders of the repo are served; server/, deploy/, data/ and .git never are.
-STATIC_DIRS = {"css", "js", "splash", "icons", "fonts"}
+STATIC_DIRS = {"css", "js", "splash", "icons"}
 STATIC_FILES = {
     "index.html", "manifest.json", "sw.js", "favicon.ico", "favicon-32.png", "apple-touch-icon.png",
     "icon-192.png", "icon-512.png", "icon-maskable-192.png", "icon-maskable-512.png",

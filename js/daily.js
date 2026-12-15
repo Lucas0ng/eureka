@@ -322,76 +322,120 @@
   }
 
   /* ---------- today page ---------- */
-  /* The day as a trail: one stone per ritual in time order. Walked stones glow; the line is solid up to now. */
-  function trailSvg(list, nowMin) {
-    const W = 360, H = 116, n = list.length || 1;
-    const y = x => 62 + 20 * Math.sin((x / W) * Math.PI * 2.1 + 0.4);
-    let d = '';
-    for (let x = 0; x <= W; x += 6) d += (x ? ' L' : 'M') + x + ' ' + y(x).toFixed(1);
-    const xs = list.map((h, i) => (W * (i + 0.5)) / n);
-    // where "now" sits: after the last stone whose reminder time has passed
-    const mins = list.map(h => { const m = /^(\d+):(\d+)$/.exec(h.time || ''); return m ? +m[1] * 60 + +m[2] : null; });
-    let passed = 0;
-    mins.forEach((m, i) => { if (m !== null && nowMin >= m) passed = i + 1; });
-    const nx = passed === 0 ? Math.min(xs[0] - 26, 30) : passed >= n ? W - 14 : (xs[passed - 1] + xs[passed]) / 2;
-    const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-    let out = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="今天的路：' + list.filter(h => doneToday(h.id)).length + ' 条走过了">' +
-      '<defs><clipPath id="trailWalked"><rect x="0" y="0" width="' + nx.toFixed(1) + '" height="' + H + '"/></clipPath></defs>' +
-      '<path class="tr-ahead" d="' + d + '"/>' +
-      '<path class="tr-walked" d="' + d + '" clip-path="url(#trailWalked)"/>';
-    list.forEach((h, i) => {
-      const x = xs[i], yy = y(x), done = doneToday(h.id);
-      const label = esc((h.name || '').replace(/\s*·\s*/g, ' '));
-      out += '<g class="tr-stone' + (done ? ' done' : '') + '">' +
-        (done ? '<circle class="tr-glow" cx="' + x.toFixed(1) + '" cy="' + yy.toFixed(1) + '" r="15"/>' : '') +
-        '<circle class="tr-dot" cx="' + x.toFixed(1) + '" cy="' + yy.toFixed(1) + '" r="8"/>' +
-        '<text class="tr-time" x="' + x.toFixed(1) + '" y="' + (yy - 18).toFixed(1) + '">' + esc(h.time || '') + '</text>' +
-        '<text class="tr-name" x="' + x.toFixed(1) + '" y="' + (yy + 28).toFixed(1) + '">' + label + '</text></g>';
-    });
-    out += '<circle class="tr-now" cx="' + nx.toFixed(1) + '" cy="' + y(nx).toFixed(1) + '" r="4.5"/></svg>';
-    return out;
+  /* Each habit has its own color, picked by its place in the list. c fills a done tile, soft is the
+     undone tile, ci is text on soft. Dark mode mixes these in CSS. */
+  const COLORS = [
+    { c: '#EC6E12', soft: '#FFF1E5', ci: '#A84A06' },
+    { c: '#2287E0', soft: '#E7F3FD', ci: '#105FA6' },
+    { c: '#3A9B00', soft: '#EBF7E1', ci: '#286E00' },
+    { c: '#7560E6', soft: '#EFECFD', ci: '#4F3BB8' },
+    { c: '#DE3F74', soft: '#FDE9F0', ci: '#A2244F' },
+    { c: '#0F9A8E', soft: '#E1F5F3', ci: '#0A6B63' }
+  ];
+  function colorOf(h) {
+    const i = habits().findIndex(x => x.id === h.id);
+    return COLORS[(i < 0 ? 0 : i) % COLORS.length];
   }
+  function paint(node, h) {
+    const k = colorOf(h);
+    node.style.setProperty('--c', k.c);
+    node.style.setProperty('--soft', k.soft);
+    node.style.setProperty('--ci', k.ci);
+  }
+  const TICK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   function bandDate() {
     const d = new Date();
-    return (d.getMonth() + 1) + '月' + d.getDate() + '日，周' + '日一二三四五六'[d.getDay()];
+    return (d.getMonth() + 1) + '月' + d.getDate() + '日 周' + '日一二三四五六'[d.getDay()];
+  }
+  function dayDiff(a, b) { return Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5); }
+  function firstDay() {
+    const keys = Object.keys(D.checks).filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k) && Object.keys(D.checks[k] || {}).length).sort();
+    return keys[0] || today();
+  }
+  function renderDays() {
+    const t = today();
+    const total = habits().length || 1;
+    const nth = dayDiff(firstDay(), t) + 1;
+    const start = nth <= HABIT_GOAL ? firstDay() : addDays(t, -(HABIT_GOAL - 1));
+    const box = $('days66');
+    box.replaceChildren();
+    let active = 0;
+    for (let i = 0; i < HABIT_GOAL; i++) {
+      const k = addDays(start, i);
+      const cell = el('i');
+      if (k <= t) {
+        const n = habits().filter(h => checkOf(k, h.id)).length;
+        if (n) { active++; cell.dataset.l = String(Math.min(3, Math.ceil(n / total * 3))); }
+      }
+      if (k === t) cell.className = 'today';
+      box.appendChild(cell);
+    }
+    box.setAttribute('aria-label', '66 天里有 ' + active + ' 天至少做了一件');
+    $('daysTitle').textContent = nth <= HABIT_GOAL ? '66 天' : '最近 66 天';
+    $('daysNote').textContent = (nth <= HABIT_GOAL ? '第 ' + nth + ' 天。' : '已经过了 66 天，现在看最近 66 天。') +
+      '颜色越深，那天做完的越多。漏掉的日子不清零。';
+  }
+  function renderTodayGate() {
+    const t = today();
+    const g = gatesIn(t, addDays(t, 1));
+    const turned = g.filter(x => x.choice === 'do' || x.choice === 'close').length;
+    $('todayGate').hidden = !g.length;
+    $('todayGateN').textContent = String(turned);
+    $('todayGateText').textContent = turned
+      ? '今天想刷 ' + g.length + ' 次，' + turned + ' 次关掉或转去做事'
+      : '今天想刷 ' + g.length + ' 次，下一次试试关掉';
   }
   function renderToday() {
     const list = habits();
     const done = list.filter(h => doneToday(h.id)).length;
-    $('ritCount').replaceChildren(document.createTextNode(String(done)), el('small', '', '/' + list.length));
-    const now = nowMinutes();
-    $('trail').innerHTML = trailSvg(list, now);
+    $('ritCount').textContent = String(done);
+    $('ritTotal').textContent = '/' + list.length;
+    $('ritLabel').textContent = done === list.length && list.length ? '今天全部完成' : '今天完成的习惯';
     $('bandDate').textContent = bandDate();
+    const now = nowMinutes();
     const late = now >= 22 * 60;
     $('ritNote').textContent = done === list.length && list.length
       ? '今天的几条路都走过了。'
-      : late ? '太晚了就只做最小版本，也算今天走了这条路。' : '时间只是提醒点，今天任何时候做完都算。';
+      : late ? '太晚了就只做最小版本，也算今天走了这条路。' : '时间只是提醒点，今天任何时候做完都算。点格子打卡。';
     const ul = $('ritList');
     ul.replaceChildren();
     list.forEach(h => {
       const rec = checkOf(today(), h.id);
-      const li = el('li', 'item rit' + (rec ? ' done' : ''));
+      const li = el('li', 'tile' + (rec ? ' done' : ''));
       li.dataset.hid = h.id;
-      const chk = checkButton(rec ? '查看今天的打卡' : '打卡：' + h.name);
-      li.appendChild(chk);
-      const main = el('button', 'row-main');
-      main.dataset.act = 'detail';
-      const copy = el('span', 'copy');
-      copy.appendChild(el('span', 'title', h.name));
+      paint(li, h);
       const n = daysOf(h.id).length;
-      let tag;
-      if (rec) tag = '这条路走了 ' + n + ' 次' + (rec.hard ? '，有点难' : '') + (rec.qty ? '，' + rec.qty + (h.unit || '') : '');
-      else tag = (h.time ? h.time + ' 提醒，' : '') + '最小：' + (h.min || '做一点');
-      copy.appendChild(el('span', 'tag', tag));
-      main.appendChild(copy);
+      const main = el('button', 'tile-main');
+      main.type = 'button';
+      main.dataset.act = 'toggle';
+      main.setAttribute('aria-label', rec ? h.name + '，今天已完成，查看' : '打卡：' + h.name);
+      main.appendChild(el('span', 'tile-t', rec ? '第 ' + n + ' 次' : (h.time || '今天')));
+      main.appendChild(el('span', 'tile-n', (h.name || '').replace(/\s*·\s*/g, ' ')));
+      let sub;
+      if (rec) sub = rec.hard ? '完成，有点难' : rec.qty ? ('完成，' + rec.qty + ' ' + (h.unit || '')).trim() : '完成';
+      else sub = '最小：' + (h.min || '做一点');
+      main.appendChild(el('span', 'tile-s', sub));
+      const tick = el('span', 'tile-tick');
+      tick.innerHTML = TICK;
+      main.appendChild(tick);
       li.appendChild(main);
       if (!rec && (h.timer || h.link)) {
-        const g = el('button', 'go-btn', h.timer ? h.timer + ' 分钟' : '打开');
+        const g = el('button', 'tile-go', h.timer ? h.timer + ' 分钟' : '打开');
+        g.type = 'button';
         g.dataset.act = 'go';
+        g.setAttribute('aria-label', (h.timer ? '开始计时 ' + h.timer + ' 分钟：' : '打开：') + h.name);
         li.appendChild(g);
       }
+      const more = el('button', 'tile-more');
+      more.type = 'button';
+      more.dataset.act = 'detail';
+      more.setAttribute('aria-label', h.name + '的详情');
+      more.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="18" cy="12" r="1.8"/></svg>';
+      li.appendChild(more);
       ul.appendChild(li);
     });
+    renderTodayGate();
+    renderDays();
     renderUpcoming();
     renderWeekBanner();
   }
@@ -442,6 +486,7 @@
     habits().forEach(h => {
       const n = daysOf(h.id).length;
       const li = el('li', 'path');
+      paint(li, h);
       const top = el('div', 'path-top');
       top.appendChild(el('b', null, h.name));
       top.appendChild(el('span', 'path-n', '这条路走了 ' + n + ' 次'));
@@ -654,8 +699,10 @@
     $('gateTodoBox').hidden = !todo.length;
     todo.slice(0, 3).forEach(h => {
       const b = el('button', 'gate-do');
+      b.type = 'button';
       b.dataset.hid = h.id;
-      b.appendChild(el('b', null, '先做这个：' + h.name));
+      paint(b, h);
+      b.appendChild(el('b', null, '先做这个：' + (h.name || '').replace(/\s*·\s*/g, ' ')));
       b.appendChild(el('span', null, h.min ? '最小版本：' + h.min : ''));
       ul.appendChild(b);
     });
@@ -712,29 +759,6 @@
       location.href = 'shortcuts://run-shortcut?name=' + encodeURIComponent('Eureka 放行') + '&input=text&text=' + encodeURIComponent(app);
     });
     $('gateBack').addEventListener('click', closeGate);
-  }
-
-  /* ---------- skin (per device) ---------- */
-  const SKINS = ['paper', 'mono', 'warm'];
-  function getSkin() { try { const k = localStorage.getItem('eureka-skin'); return SKINS.indexOf(k) >= 0 ? k : 'paper'; } catch (e) { return 'paper'; } }
-  function setSkin(k) {
-    if (SKINS.indexOf(k) < 0) k = 'paper';
-    if (k === 'paper') document.documentElement.removeAttribute('data-skin');
-    else document.documentElement.setAttribute('data-skin', k);
-    try { localStorage.setItem('eureka-skin', k); } catch (e) { /* ignore */ }
-    document.querySelectorAll('[data-skin]').forEach(b => {
-      if (b.tagName !== 'BUTTON') return;
-      const on = b.dataset.skin === k;
-      b.classList.toggle('on', on);
-      b.setAttribute('aria-pressed', on ? 'true' : 'false');
-    });
-  }
-  function bindSkins() {
-    document.addEventListener('click', e => {
-      const b = e.target.closest && e.target.closest('button[data-skin]');
-      if (b) setSkin(b.dataset.skin);
-    });
-    setSkin(getSkin());
   }
 
   /* ---------- sync card ---------- */
@@ -878,7 +902,6 @@
     });
     bindGate();
     bindSync();
-    bindSkins();
   }
 
   window.Daily = {

@@ -4,19 +4,17 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#F2EFE8" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0E0E0C" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Eureka！">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <title>Eureka！灵感记事本</title>
-<style>html{background:#F2EFE8} @media (prefers-color-scheme:dark){html{background:#0E0E0C}}</style>
-<script>try{var k=localStorage.getItem("eureka-skin");if(k==="mono"||k==="warm")document.documentElement.setAttribute("data-skin",k)}catch(e){}</script>
+<style>html{background:#FFFFFF} @media (prefers-color-scheme:dark){html{background:#121212}}</style>
 <link rel="stylesheet" href="css/app.css">
 <link rel="stylesheet" href="css/daily.css">
 <link rel="stylesheet" href="css/theme.css">
-<link rel="preload" href="fonts/young-serif-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
@@ -42,24 +40,32 @@
 </head>
 <body>
 <main id="viewHome">
-  <section class="band" aria-label="今天的路">
-    <header class="page-head">
-      <div>
-        <h1>Eureka！</h1>
-        <p id="homeSub" class="sub"></p>
-      </div>
-      <button type="button" id="pill" class="pill" aria-label="查看进度"></button>
-    </header>
-    <div class="band-body">
-      <p class="band-date" id="bandDate"></p>
-      <p class="band-count"><b id="ritCount">0/4</b><span>今天走过的路</span></p>
-      <div class="trail" id="trail"></div>
+  <header class="page-head">
+    <div>
+      <h1>Eureka！</h1>
+      <p id="homeSub" class="sub"></p>
     </div>
+    <button type="button" id="pill" class="pill" aria-label="查看进度"></button>
+  </header>
+  <section class="today-top" aria-label="今天完成了几件">
+    <p class="today-date" id="bandDate"></p>
+    <p class="big-count"><b id="ritCount">0</b><small id="ritTotal">/4</small><span id="ritLabel">今天完成的习惯</span></p>
   </section>
 
-  <section class="card rituals" id="rituals" aria-label="今天的仪式">
-    <ul id="ritList" class="rit-list"></ul>
+  <section class="rituals" id="rituals" aria-label="每天的习惯">
+    <ul id="ritList" class="tiles"></ul>
     <p class="meta rit-note" id="ritNote"></p>
+  </section>
+
+  <div class="gate-strip" id="todayGate" hidden>
+    <b id="todayGateN">0</b>
+    <span id="todayGateText"></span>
+  </div>
+
+  <section class="card days66" aria-labelledby="daysTitle">
+    <h2 class="card-title" id="daysTitle">66 天</h2>
+    <div class="days" id="days66" role="img"></div>
+    <p class="meta" id="daysNote"></p>
   </section>
 
   <section class="card week-banner" id="weekBanner" hidden>
@@ -211,14 +217,6 @@
   <section class="card">
     <h2 class="card-title">徽章</h2>
     <div class="badges" id="badges"></div>
-  </section>
-  <section class="card">
-    <h2 class="card-title">外观</h2>
-    <div class="seg skins" id="skins" role="group" aria-label="配色">
-      <button type="button" data-skin="paper" aria-pressed="true" class="on">原版</button>
-      <button type="button" data-skin="mono" aria-pressed="false">黑白</button>
-      <button type="button" data-skin="warm" aria-pressed="false">暖色</button>
-    </div>
   </section>
   <section class="card sync-card">
     <h2 class="card-title">同步和提醒</h2>
