@@ -415,7 +415,6 @@
   function renderProgress() {
     const t = today();
     const ws = weekStart(t);
-    const lastWs = addDays(ws, -7);
     // vision
     const vt = (D.vision.text || '').trim();
     $('visionText').textContent = vt || '写下你想成为的人，比如：能用韩语聊天、英语口语流利的我。';
@@ -446,53 +445,12 @@
       li.appendChild(el('p', 'meta', bits.join('，')));
       ul.appendChild(li);
     });
-    // phone road
-    const tw = gatesIn(ws, addDays(ws, 7));
-    const lw = gatesIn(lastWs, ws);
-    const turned = g => g.choice === 'do' || g.choice === 'close';
-    const tTurn = tw.filter(turned).length, lTurn = lw.filter(turned).length;
-    const tPass = tw.filter(g => g.choice === 'pass').length, lPass = lw.filter(g => g.choice === 'pass').length;
-    const todayG = gatesIn(t, addDays(t, 1));
-    $('gateToday').textContent = todayG.length
-      ? '今天想刷 ' + todayG.length + ' 次，' + todayG.filter(turned).length + ' 次转去做事或关掉。'
-      : '今天还没被拦过。';
-    let road;
-    if (!tw.length && !lw.length) road = '设置好快捷指令后，这里会显示刷手机这条路走了几次。';
-    else if (lw.length) {
-      const diff = lPass - tPass;
-      road = diff > 0 ? '刷手机这条路本周比上周少走了 ' + diff + ' 次。' : diff < 0 ? '刷手机这条路本周比上周多走了 ' + (-diff) + ' 次，这周还没完。' : '刷手机这条路本周和上周走得一样多。';
-    } else road = '刷手机这条路本周走了 ' + tPass + ' 次，转去做事 ' + tTurn + ' 次。';
-    $('gateRoad').textContent = road;
-    renderGateBars(ws);
     // hard fights
     $('hardWeek').textContent = hardFights(ws);
     $('hardAll').textContent = hardFights('');
     // heatmap + evidence
     renderHeat();
     renderEvidence();
-  }
-  function renderGateBars(ws) {
-    const box = $('gateBars');
-    box.replaceChildren();
-    const weeks = [];
-    for (let i = 7; i >= 0; i--) {
-      const s = addDays(ws, -7 * i);
-      const g = gatesIn(s, addDays(s, 7));
-      weeks.push({ s, pass: g.filter(x => x.choice === 'pass').length, turn: g.filter(x => x.choice === 'do' || x.choice === 'close').length });
-    }
-    const max = Math.max(1, ...weeks.map(w => w.pass + w.turn));
-    if (!weeks.some(w => w.pass + w.turn)) { box.hidden = true; return; }
-    box.hidden = false;
-    weeks.forEach(w => {
-      const col = el('div', 'gb-col');
-      col.title = w.s.slice(5) + ' 那周：刷 ' + w.pass + ' 次，转去做事 ' + w.turn + ' 次';
-      const stack = el('div', 'gb-stack');
-      const a = el('i', 'gb-pass'); a.style.height = (w.pass / max * 100) + '%';
-      const b = el('i', 'gb-turn'); b.style.height = (w.turn / max * 100) + '%';
-      stack.append(b, a);
-      col.append(stack, el('span', null, w.s.slice(5).replace('-', '/')));
-      box.appendChild(col);
-    });
   }
   function renderHeat() {
     const box = $('heat');

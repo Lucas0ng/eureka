@@ -186,8 +186,6 @@
 .path-n { color: var(--mute); font-weight: 700; }
 .path-bar { height: 12px; border: 2px solid var(--edge); background: var(--surface); box-sizing: content-box; }
 .path-bar i { background: var(--c, var(--pine)); }
-.gb-turn { background: var(--pine); }
-.gb-pass { background: var(--fill); }
 .hc[data-l="1"] { background: color-mix(in srgb, var(--pine) 25%, var(--fill)); }
 .hc[data-l="2"] { background: color-mix(in srgb, var(--pine) 50%, var(--fill)); }
 .hc[data-l="3"] { background: color-mix(in srgb, var(--pine) 75%, var(--fill)); }

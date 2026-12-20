@@ -1,4 +1,4 @@
-const CACHE = 'eureka-v17';
+const CACHE = 'eureka-v18';
 const FILES = [
   './',
   'index.html',
