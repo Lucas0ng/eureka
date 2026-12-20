@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#0F1120" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Eureka！">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <title>Eureka！灵感记事本</title>
-<style>html{background:#FFFFFF} @media (prefers-color-scheme:dark){html{background:#121212}}</style>
+<style>html{background:#FFFFFF} @media (prefers-color-scheme:dark){html{background:#0F1120}}</style>
 <link rel="stylesheet" href="css/app.css">
 <link rel="stylesheet" href="css/daily.css">
 <link rel="stylesheet" href="css/theme.css">
@@ -40,27 +40,23 @@
 </head>
 <body>
 <main id="viewHome">
-  <header class="page-head">
+  <header class="page-head today-head">
     <div>
-      <h1>Eureka！</h1>
-      <p id="homeSub" class="sub"></p>
+      <p class="today-date" id="bandDate"></p>
+      <h1 class="big-count" aria-label="今天完成了几件"><b id="ritCount">0</b><small id="ritTotal">/4</small><span id="ritLabel">今天完成的习惯</span></h1>
     </div>
     <button type="button" id="pill" class="pill" aria-label="查看进度"></button>
   </header>
-  <section class="today-top" aria-label="今天完成了几件">
-    <p class="today-date" id="bandDate"></p>
-    <p class="big-count"><b id="ritCount">0</b><small id="ritTotal">/4</small><span id="ritLabel">今天完成的习惯</span></p>
-  </section>
 
   <section class="rituals" id="rituals" aria-label="每天的习惯">
     <ul id="ritList" class="tiles"></ul>
     <p class="meta rit-note" id="ritNote"></p>
   </section>
 
-  <div class="gate-strip" id="todayGate" hidden>
-    <b id="todayGateN">0</b>
-    <span id="todayGateText"></span>
-  </div>
+  <section class="gate-strip" id="todayGate" aria-label="今天想刷手机" hidden>
+    <p><b id="todayGateWant">0</b><span>次想刷</span></p>
+    <p><b id="todayGateN">0</b><span>次关掉或转去做事</span></p>
+  </section>
 
   <section class="card days66" aria-labelledby="daysTitle">
     <h2 class="card-title" id="daysTitle">66 天</h2>
@@ -79,51 +75,6 @@
     <ul id="upList"></ul>
   </section>
 
-  <section class="card hero" id="pick">
-    <div class="hero-top" id="heroTop">
-      <p class="kicker">现在可以做这个</p>
-      <button type="button" id="pickShuffle" class="text-btn">换一件</button>
-    </div>
-    <div id="pickBody">
-      <h2 id="pickText"></h2>
-      <p id="pickMeta" class="meta"></p>
-      <button type="button" id="pickFocus" class="btn primary block">现在只做这一件</button>
-      <button type="button" id="pickSplit" class="btn soft block">拆成 5 分钟</button>
-    </div>
-    <div id="pickEmpty" hidden>
-      <p class="kicker">从一件小事开始</p>
-      <h2>还没有要做的事</h2>
-      <p class="meta">写在下面。选立刻去做，或先放进长期。</p>
-    </div>
-  </section>
-
-  <section class="card composer" id="composer">
-    <label class="sr" for="input">记下念头</label>
-    <textarea id="input" rows="1" placeholder="突然想做什么？写下来……" enterkeyhint="done"></textarea>
-    <div class="composer-more" id="composerMore" inert>
-      <div class="composer-more-inner">
-        <div class="ests" id="ests" role="group" aria-label="大概需要多久">
-          <button type="button" data-m="5" aria-pressed="false">5 分钟</button>
-          <button type="button" data-m="30" aria-pressed="false">30 分钟</button>
-          <button type="button" data-m="60" aria-pressed="false">1 小时+</button>
-        </div>
-        <div class="pair">
-          <button type="button" class="btn now" data-add="now">立刻去做</button>
-          <button type="button" class="btn long" data-add="long">长期想做</button>
-        </div>
-        <p class="caption">回车保存。选了 1 小时以上，会放进长期。</p>
-      </div>
-    </div>
-  </section>
-
-  <div class="seg" id="segs" role="tablist" aria-label="清单">
-    <button type="button" class="on" data-tab="now" role="tab" aria-selected="true">立刻去做</button>
-    <button type="button" data-tab="long" role="tab" aria-selected="false">长期想做</button>
-    <button type="button" data-tab="hist" role="tab" aria-selected="false">已完成</button>
-  </div>
-  <section class="card list-card" aria-label="清单">
-    <ul id="list"></ul>
-  </section>
 </main>
 
 <main id="viewStats" hidden>
@@ -177,10 +128,6 @@
     <div class="level-bar" aria-hidden="true"><i id="barFill"></i></div>
     <p id="toNext" class="meta"></p>
   </section>
-  <section class="metrics" aria-label="统计">
-    <div><b id="nToday">0</b><span>今天完成</span></div>
-    <div><b id="nFocus">0</b><span>专注次数</span></div>
-  </section>
   <section class="card grove-card" id="groveCard">
     <div class="grove-top">
       <div class="grove-countline">
@@ -217,6 +164,10 @@
   <section class="card">
     <h2 class="card-title">徽章</h2>
     <div class="badges" id="badges"></div>
+  </section>
+  <section class="metrics" aria-label="统计">
+    <div><b id="nToday">0</b><span>今天完成</span></div>
+    <div><b id="nFocus">0</b><span>专注次数</span></div>
   </section>
   <section class="card sync-card">
     <h2 class="card-title">同步和提醒</h2>
@@ -261,6 +212,55 @@
       <p class="kicker past-k">前几天</p>
       <ul id="jPast"></ul>
     </div>
+  </section>
+  <section class="notepad" aria-labelledby="padTitle">
+    <h2 class="pad-title" id="padTitle">念头</h2>
+    <p id="homeSub" class="meta pad-sub"></p>
+  <section class="card hero" id="pick">
+    <div class="hero-top" id="heroTop">
+      <p class="kicker">现在可以做这个</p>
+      <button type="button" id="pickShuffle" class="text-btn">换一件</button>
+    </div>
+    <div id="pickBody">
+      <h2 id="pickText"></h2>
+      <p id="pickMeta" class="meta"></p>
+      <button type="button" id="pickFocus" class="btn primary block">现在只做这一件</button>
+      <button type="button" id="pickSplit" class="btn soft block">拆成 5 分钟</button>
+    </div>
+    <div id="pickEmpty" hidden>
+      <p class="kicker">从一件小事开始</p>
+      <h2>还没有要做的事</h2>
+      <p class="meta">写在下面。选立刻去做，或先放进长期。</p>
+    </div>
+  </section>
+
+  <section class="card composer" id="composer">
+    <label class="sr" for="input">记下念头</label>
+    <textarea id="input" rows="1" placeholder="突然想做什么？写下来……" enterkeyhint="done"></textarea>
+    <div class="composer-more" id="composerMore" inert>
+      <div class="composer-more-inner">
+        <div class="ests" id="ests" role="group" aria-label="大概需要多久">
+          <button type="button" data-m="5" aria-pressed="false">5 分钟</button>
+          <button type="button" data-m="30" aria-pressed="false">30 分钟</button>
+          <button type="button" data-m="60" aria-pressed="false">1 小时+</button>
+        </div>
+        <div class="pair">
+          <button type="button" class="btn now" data-add="now">立刻去做</button>
+          <button type="button" class="btn long" data-add="long">长期想做</button>
+        </div>
+        <p class="caption">回车保存。选了 1 小时以上，会放进长期。</p>
+      </div>
+    </div>
+  </section>
+
+  <div class="seg" id="segs" role="tablist" aria-label="清单">
+    <button type="button" class="on" data-tab="now" role="tab" aria-selected="true">立刻去做</button>
+    <button type="button" data-tab="long" role="tab" aria-selected="false">长期想做</button>
+    <button type="button" data-tab="hist" role="tab" aria-selected="false">已完成</button>
+  </div>
+  <section class="card list-card" aria-label="清单">
+    <ul id="list"></ul>
+  </section>
   </section>
   <section class="card">
     <h2 class="card-title">计划</h2>

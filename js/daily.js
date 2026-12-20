@@ -3,7 +3,7 @@
 /* Daily rituals, the gate page, progress paths, journal and plans.
    Loaded after app.js and uses its helpers (store, el, toast, openSheet, award, rollTree ...).
    Storage: eureka-daily-v1 = {
-     habits: [{ id, name, min, ifThen, time:'HH:MM', unit, link, timer, order, remind, updatedAt }],
+     habits: [{ id, name, min, ifThen, time:'HH:MM', unit, link, order, remind, updatedAt }],
      checks: { 'YYYY-MM-DD': { habitId: { at, qty, note, hard } } },
      gates:  [{ id, app, at, choice: null|'do'|'close'|'pass', habitId? }],
      journal:{ 'YYYY-MM-DD': { win, mood, text, at } },
@@ -26,16 +26,15 @@
 
   let D = loadRaw(DAILY_KEY);
   let gateId = null;
-  let timerState = null;
 
   /* ---------- data ---------- */
   function defaults() {
     const now = Date.now();
     return [
-      { id: 'h-talk', name: '开口说英语', min: '开口说 1 分钟', ifThen: '如果到了下午，我就开口说 1 分钟英语', time: '15:00', unit: '分钟', link: '', timer: 1, order: 1 },
-      { id: 'h-echo', name: '英语 · Echo', min: '做完 Echo 今日四件事', ifThen: '如果吃完晚饭，我就打开 Echo 做今日四件事', time: '19:00', unit: '', link: 'https://echo.lucasai.cn', timer: 0, order: 2 },
-      { id: 'h-kor', name: '多邻国韩语', min: '1 课', ifThen: '如果到了晚上 10 点，我就做 1 课多邻国', time: '22:00', unit: '课', link: 'duolingo://', timer: 0, order: 3 },
-      { id: 'h-med', name: '冥想', min: '2 分钟', ifThen: '如果准备睡觉，我就先冥想 2 分钟', time: '23:00', unit: '分钟', link: '', timer: 2, order: 4 }
+      { id: 'h-talk', name: '开口说英语', min: '开口说 1 分钟', ifThen: '如果到了下午，我就开口说 1 分钟英语', time: '15:00', unit: '分钟', link: '', order: 1 },
+      { id: 'h-echo', name: '英语 · Echo', min: '做完 Echo 今日四件事', ifThen: '如果吃完晚饭，我就打开 Echo 做今日四件事', time: '19:00', unit: '', link: 'https://echo.lucasai.cn', order: 2 },
+      { id: 'h-kor', name: '多邻国韩语', min: '1 课', ifThen: '如果到了晚上 10 点，我就做 1 课多邻国', time: '22:00', unit: '课', link: 'duolingo://', order: 3 },
+      { id: 'h-med', name: '冥想', min: '2 分钟', ifThen: '如果准备睡觉，我就先冥想 2 分钟', time: '23:00', unit: '分钟', link: '', order: 4 }
     ].map(h => Object.assign(h, { remind: true, updatedAt: now }));
   }
   function ensure() {
@@ -156,59 +155,15 @@
     return t.length > 14 ? t.slice(0, 14) + '…' : t;
   }
 
-  /* ---------- go: open the app or run a timer ---------- */
+  /* ---------- go: open the habit's app ---------- */
   function go(h, fromGate) {
-    if (h.timer) { openTimer(h); return; }
     if (h.link) {
       if (/^https?:\/\//.test(h.link) && !fromGate) window.open(h.link, '_blank', 'noopener');
       else location.href = h.link;
-      setTimeout(() => toast('做完回来点一下圆圈'), 400);
+      setTimeout(() => toast('做完回来点一下格子'), 400);
       return;
     }
     openDetail(h);
-  }
-  function openTimer(h) {
-    const total = Math.max(1, Number(h.timer) || 1) * 60;
-    stopTimer();
-    timerState = null;
-    openSheet(panel => {
-      panel.appendChild(el('h3', 'sheet-title', h.name));
-      panel.appendChild(el('p', 'sheet-note', h.min ? '最小版本：' + h.min : ''));
-      const clock = el('div', 'timer rit-timer', fmt(total));
-      panel.appendChild(clock);
-      const startBtn = el('button', 'btn primary block', '开始');
-      const doneBtn = el('button', 'btn soft block', '提前做完，打卡');
-      panel.appendChild(startBtn);
-      panel.appendChild(doneBtn);
-      const finish = () => {
-        stopTimer();
-        closeSheet();
-        check(h.id, { qty: Math.max(1, Math.round((total - (timerState ? timerState.left : 0)) / 60)) });
-      };
-      startBtn.addEventListener('click', () => {
-        if (timerState && timerState.run) { stopTimer(); startBtn.textContent = '继续'; return; }
-        primeAudio();
-        const left = timerState ? timerState.left : total;
-        timerState = { run: true, left, end: Date.now() + left * 1000, id: 0 };
-        startBtn.textContent = '暂停';
-        timerState.id = setInterval(() => {
-          timerState.left = Math.max(0, Math.round((timerState.end - Date.now()) / 1000));
-          clock.textContent = fmt(timerState.left);
-          if (timerState.left <= 0) {
-            chime();
-            vibrate([120, 60, 120]);
-            stopTimer();
-            timerState = null;
-            closeSheet();
-            check(h.id, { qty: Math.round(total / 60) });
-          }
-        }, 250);
-      });
-      doneBtn.addEventListener('click', finish);
-    });
-  }
-  function stopTimer() {
-    if (timerState) { clearInterval(timerState.id); timerState.run = false; }
   }
 
   /* ---------- sheets ---------- */
@@ -251,8 +206,8 @@
         } else check(h.id, opts);
       });
       panel.appendChild(ok);
-      if (h.timer || h.link) {
-        const goBtn = el('button', 'btn soft block', h.timer ? '开始 ' + h.timer + ' 分钟计时' : '打开');
+      if (h.link) {
+        const goBtn = el('button', 'btn soft block', '打开');
         goBtn.addEventListener('click', () => { closeSheet(); setTimeout(() => go(h), 330); });
         panel.appendChild(goBtn);
       }
@@ -275,8 +230,7 @@
         ['ifThen', '如果…就…', h.ifThen, 'text'],
         ['time', '提醒时间（过了还没做才提醒）', h.time, 'time'],
         ['unit', '记数单位（课、分钟，可不填）', h.unit, 'text'],
-        ['link', '打开的地址（可不填）', h.link, 'text'],
-        ['timer', '计时几分钟（0 表示不计时）', String(h.timer || 0), 'number']
+        ['link', '打开的地址（可不填）', h.link, 'text']
       ];
       const inputs = {};
       fields.forEach(([k, label, val, type]) => {
@@ -303,7 +257,6 @@
           time: /^\d{2}:\d{2}$/.test(inputs.time.value) ? inputs.time.value : '',
           unit: inputs.unit.value.trim(),
           link: inputs.link.value.trim(),
-          timer: Math.max(0, Math.min(120, Number(inputs.timer.value) || 0)),
           remind: remind.classList.contains('on'),
           updatedAt: Date.now()
         });
@@ -322,13 +275,13 @@
   }
 
   /* ---------- today page ---------- */
-  /* Each habit has its own color, picked by its place in the list. c fills a done tile, soft is the
-     undone tile, ci is text on soft. Dark mode mixes these in CSS. */
+  /* Each habit has its own color, picked by its place in the list (habits are sorted by time), so the
+     day runs from afternoon sun to night. c is the dot, ci is text, soft is a light fill. */
   const COLORS = [
-    { c: '#EC6E12', soft: '#FFF1E5', ci: '#A84A06' },
-    { c: '#2287E0', soft: '#E7F3FD', ci: '#105FA6' },
-    { c: '#3A9B00', soft: '#EBF7E1', ci: '#286E00' },
-    { c: '#7560E6', soft: '#EFECFD', ci: '#4F3BB8' },
+    { c: '#F2A516', soft: '#FFF4DA', ci: '#8A5A00' },
+    { c: '#F0643C', soft: '#FFE9E2', ci: '#A63A17' },
+    { c: '#7A5CFA', soft: '#EEEAFE', ci: '#4B33B5' },
+    { c: '#2B3990', soft: '#E5E8F7', ci: '#2B3990' },
     { c: '#DE3F74', soft: '#FDE9F0', ci: '#A2244F' },
     { c: '#0F9A8E', soft: '#E1F5F3', ci: '#0A6B63' }
   ];
@@ -378,12 +331,9 @@
   function renderTodayGate() {
     const t = today();
     const g = gatesIn(t, addDays(t, 1));
-    const turned = g.filter(x => x.choice === 'do' || x.choice === 'close').length;
     $('todayGate').hidden = !g.length;
-    $('todayGateN').textContent = String(turned);
-    $('todayGateText').textContent = turned
-      ? '今天想刷 ' + g.length + ' 次，' + turned + ' 次关掉或转去做事'
-      : '今天想刷 ' + g.length + ' 次，下一次试试关掉';
+    $('todayGateWant').textContent = String(g.length);
+    $('todayGateN').textContent = String(g.filter(x => x.choice === 'do' || x.choice === 'close').length);
   }
   function renderToday() {
     const list = habits();
@@ -396,7 +346,7 @@
     const late = now >= 22 * 60;
     $('ritNote').textContent = done === list.length && list.length
       ? '今天的几条路都走过了。'
-      : late ? '太晚了就只做最小版本，也算今天走了这条路。' : '时间只是提醒点，今天任何时候做完都算。点格子打卡。';
+      : late ? '太晚了就只做最小版本，也算今天走了这条路。' : '时间只是提醒点，今天任何时候做完都算。';
     const ul = $('ritList');
     ul.replaceChildren();
     list.forEach(h => {
@@ -409,23 +359,16 @@
       main.type = 'button';
       main.dataset.act = 'toggle';
       main.setAttribute('aria-label', rec ? h.name + '，今天已完成，查看' : '打卡：' + h.name);
-      main.appendChild(el('span', 'tile-t', rec ? '第 ' + n + ' 次' : (h.time || '今天')));
+      main.appendChild(el('span', 'tile-t', h.time || '今天'));
       main.appendChild(el('span', 'tile-n', (h.name || '').replace(/\s*·\s*/g, ' ')));
       let sub;
-      if (rec) sub = rec.hard ? '完成，有点难' : rec.qty ? ('完成，' + rec.qty + ' ' + (h.unit || '')).trim() : '完成';
+      if (rec) sub = '第 ' + n + ' 次' + (rec.hard ? '，有点难' : rec.qty ? ('，' + rec.qty + ' ' + (h.unit || '')).trim() : '');
       else sub = '最小：' + (h.min || '做一点');
       main.appendChild(el('span', 'tile-s', sub));
       const tick = el('span', 'tile-tick');
       tick.innerHTML = TICK;
       main.appendChild(tick);
       li.appendChild(main);
-      if (!rec && (h.timer || h.link)) {
-        const g = el('button', 'tile-go', h.timer ? h.timer + ' 分钟' : '打开');
-        g.type = 'button';
-        g.dataset.act = 'go';
-        g.setAttribute('aria-label', (h.timer ? '开始计时 ' + h.timer + ' 分钟：' : '打开：') + h.name);
-        li.appendChild(g);
-      }
       const more = el('button', 'tile-more');
       more.type = 'button';
       more.dataset.act = 'detail';
@@ -702,7 +645,7 @@
       b.type = 'button';
       b.dataset.hid = h.id;
       paint(b, h);
-      b.appendChild(el('b', null, '先做这个：' + (h.name || '').replace(/\s*·\s*/g, ' ')));
+      b.appendChild(el('b', null, (h.name || '').replace(/\s*·\s*/g, ' ')));
       b.appendChild(el('span', null, h.min ? '最小版本：' + h.min : ''));
       ul.appendChild(b);
     });
@@ -821,7 +764,6 @@
       if (!h) return;
       const act = btn.dataset.act;
       if (act === 'toggle') { if (doneToday(h.id)) openDetail(h); else check(h.id); }
-      else if (act === 'go') go(h);
       else openDetail(h);
     });
     $('visionEdit').addEventListener('click', () => {
