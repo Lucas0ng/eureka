@@ -275,15 +275,15 @@
   }
 
   /* ---------- today page ---------- */
-  /* Each habit has its own color, picked by its place in the list (habits are sorted by time), so the
-     day runs from afternoon sun to night. c is the dot, ci is text, soft is a light fill. */
+  /* Each habit has its own bright color, picked by its place in the list. c fills a done tile,
+     soft is the time chip on an undone tile, ci is dark text on both. */
   const COLORS = [
-    { c: '#F2A516', soft: '#FFF4DA', ci: '#8A5A00' },
-    { c: '#F0643C', soft: '#FFE9E2', ci: '#A63A17' },
-    { c: '#7A5CFA', soft: '#EEEAFE', ci: '#4B33B5' },
-    { c: '#2B3990', soft: '#E5E8F7', ci: '#2B3990' },
-    { c: '#DE3F74', soft: '#FDE9F0', ci: '#A2244F' },
-    { c: '#0F9A8E', soft: '#E1F5F3', ci: '#0A6B63' }
+    { c: '#FFD84D', soft: '#FFF3C4', ci: '#1D1B33' },
+    { c: '#6CB8FF', soft: '#DDEEFF', ci: '#1D1B33' },
+    { c: '#4FE0A0', soft: '#D6F8E8', ci: '#1D1B33' },
+    { c: '#B9A2FF', soft: '#ECE5FF', ci: '#1D1B33' },
+    { c: '#FF8FB1', soft: '#FFE3EC', ci: '#1D1B33' },
+    { c: '#45D6CB', soft: '#D5F6F3', ci: '#1D1B33' }
   ];
   function colorOf(h) {
     const i = habits().findIndex(x => x.id === h.id);
