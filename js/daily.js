@@ -31,8 +31,8 @@
   function defaults() {
     const now = Date.now();
     return [
-      { id: 'h-talk', name: '开口说英语', min: '开口说 1 分钟', ifThen: '如果到了下午，我就开口说 1 分钟英语', time: '15:00', unit: '分钟', link: '', order: 1 },
-      { id: 'h-echo', name: '英语 · Echo', min: '做完 Echo 今日四件事', ifThen: '如果吃完晚饭，我就打开 Echo 做今日四件事', time: '19:00', unit: '', link: 'https://echo.lucasai.cn', order: 2 },
+      { id: 'h-aes', name: '审美课程', min: '学 10 分钟', ifThen: '如果到了下午，我就学 10 分钟审美课', time: '15:00', unit: '分钟', link: '', order: 1 },
+      { id: 'h-echo', name: '英语', min: '打开 Echo 开口说 1 分钟', ifThen: '如果吃完晚饭，我就打开 Echo 练英语', time: '19:00', unit: '分钟', link: 'https://echo.lucasai.cn', order: 2 },
       { id: 'h-kor', name: '多邻国韩语', min: '1 课', ifThen: '如果到了晚上 10 点，我就做 1 课多邻国', time: '22:00', unit: '课', link: 'duolingo://', order: 3 },
       { id: 'h-med', name: '冥想', min: '2 分钟', ifThen: '如果准备睡觉，我就先冥想 2 分钟', time: '23:00', unit: '分钟', link: '', order: 4 }
     ].map(h => Object.assign(h, { remind: true, updatedAt: now }));
@@ -53,7 +53,27 @@
     D.habits.sort((a, b) => (a.order || 0) - (b.order || 0));
   }
   function saveD() { store(DAILY_KEY, D); }
+  /* Devices seeded with the first habit list (speaking 15:00, Echo 19:00): the two English habits
+     become one, kept on the Echo record, and the aesthetics course takes the afternoon. Past
+     speaking check-ins stay in the data under the archived habit. */
+  function upgradeHabits() {
+    const talk = D.habits.find(h => h.id === 'h-talk');
+    const echo = D.habits.find(h => h.id === 'h-echo');
+    if (!talk || talk.archived || talk.name !== '开口说英语' || !echo || D.habits.some(h => h.id === 'h-aes')) return false;
+    const now = Date.now();
+    const next = defaults();
+    Object.assign(talk, { archived: true, updatedAt: now });
+    Object.assign(echo, next.find(h => h.id === 'h-echo'), { remind: echo.remind, updatedAt: now });
+    D.habits.push(next.find(h => h.id === 'h-aes'));
+    D.habits.forEach(h => {
+      const o = { 'h-aes': 1, 'h-echo': 2, 'h-kor': 3, 'h-med': 4 }[h.id];
+      if (o && h.order !== o) { h.order = o; h.updatedAt = now; }
+    });
+    D.habits.sort((a, b) => (a.order || 0) - (b.order || 0));
+    return true;
+  }
   ensure();
+  if (upgradeHabits()) saveD();
 
   function today() { return dk(Date.now()); }
   function habits() { return D.habits.filter(h => h && !h.archived); }
