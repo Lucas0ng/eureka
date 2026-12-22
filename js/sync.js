@@ -89,11 +89,14 @@
     });
     return JSON.stringify(out);
   }
-  /* One thing done earns one tree, also when two devices recorded it separately. */
-  function oneTreeEach(doc) {
+  /* One thing done earns one tree, also when two devices recorded it separately; the tree of a
+     cancelled check-in goes with it. */
+  function tidyTrees(doc) {
     const seen = {};
     doc.forest.planted = doc.forest.planted.filter(p => {
       if (!p.taskId) return true;
+      const h = /^h:([^:]+):(.+)$/.exec(p.taskId);
+      if (h && !(doc.daily.checks[h[1]] || {})[h[2]]) return false;
       if (seen[p.taskId]) return false;
       return (seen[p.taskId] = true);
     });
@@ -106,7 +109,7 @@
       const v = mergeRecord(L[k], R[k], B[k], !base);
       if (v !== undefined) out[k] = v;
     });
-    return oneTreeEach(unflatten(out));
+    return tidyTrees(unflatten(out));
   }
 
   /* Same content gives the same text, whatever order the keys were written in. */
@@ -122,7 +125,35 @@
     return Object.keys(m).sort().map(k => k + '=' + m[k]).join('\n');
   }
 
-  const api = { flatten, unflatten, merge3, fingerprint };
+  /* Which base a sync may trust. sent: what this device sent without hearing back,
+     { print, checks: { 'day<TAB>habit': JSON or null } }. If the server shows exactly that, the
+     server has it, so a later cancel here is a cancel and not something new over there.
+     A server that is empty or older than the base was replaced or restored: then nothing counts
+     as deleted and both sides are kept. */
+  function trustedBase(base, remote, sent) {
+    if (sent && sent.print && sent.print === hash(fingerprint(remote.doc))) return remote.doc;
+    if (!base || remote.rev < base.rev || !Object.keys(flatten(remote.doc)).length) return null;
+    const known = Object.keys((sent && sent.checks) || {});
+    if (!known.length) return base.doc;
+    const B = flatten(base.doc), R = flatten(sorted(remote.doc));
+    known.forEach(k => {
+      const key = 'checks' + SEP + k, v = sent.checks[k];
+      if (v === null) { if (R[key] === undefined) delete B[key]; }
+      else if (R[key] === JSON.stringify(sorted(JSON.parse(v)))) B[key] = flatten(remote.doc)[key];
+    });
+    return unflatten(B);
+  }
+  function hash(text) {
+    let a = 0xdeadbeef, b = 0x41c6ce57;
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      a = Math.imul(a ^ c, 2654435761);
+      b = Math.imul(b ^ c, 1597334677);
+    }
+    return (a >>> 0).toString(36) + (b >>> 0).toString(36) + text.length.toString(36);
+  }
+
+  const api = { flatten, unflatten, merge3, fingerprint, trustedBase, hash };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
   root.EurekaMerge = api;
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -130,6 +161,7 @@
 /* ---------- browser side ---------- */
 if (typeof window !== 'undefined' && typeof document !== 'undefined') (function () {
   const BASE_KEY = 'eureka-sync-v1';
+  const SENT_KEY = 'eureka-sent-v1';
   const M = window.EurekaMerge;
   /* loggedIn: null until the server has answered; only its answer makes it true or false.
      wasIn: this device has synced before, so being signed out is worth a notice. */
@@ -145,8 +177,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
       opts.body = JSON.stringify(body);
     }
     const res = await fetch(url, opts);
-    let data = null;
-    try { data = await res.json(); } catch (e) { /* empty body */ }
+    // A good answer that breaks off half way must count as no answer, never as an empty one.
+    const data = res.ok ? await res.json() : await res.json().catch(() => ({}));
     return { status: res.status, data: data || {} };
   }
 
@@ -158,7 +190,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     try { localStorage.setItem(BASE_KEY, JSON.stringify({ rev, doc })); }
     catch (e) { localStorage.removeItem(BASE_KEY); }   // an old base would be wrong, none is only slower
   }
-  S.wasIn = !!loadBase();
+  S.wasIn = !!loadBase() && !loadBase().out;
+  function loadSent() {
+    try { return JSON.parse(localStorage.getItem(SENT_KEY) || 'null') || {}; } catch (e) { return {}; }
+  }
+  function saveSent(v) {
+    try { localStorage.setItem(SENT_KEY, JSON.stringify(v)); } catch (e) { /* only protects against a lost answer */ }
+  }
 
   function collect() { return { items, st, forest, daily: window.Daily.get() }; }
   function apply(doc) {
@@ -184,19 +222,24 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
         const got = await call('GET', '/api/state' + (base ? '?have=' + base.rev : ''));
         if (got.status === 401) { S.loggedIn = false; return; }
         if (got.status !== 200) throw new Error('读取失败 ' + got.status);
-        const remote = got.data.same ? { rev: base.rev, doc: base.doc } : got.data;
-        const merged = M.merge3(collect(), remote.doc, base && base.doc);
+        const remote = got.data.same && base ? { rev: base.rev, doc: base.doc } : got.data;
+        if (typeof remote.rev !== 'number' || !remote.doc || typeof remote.doc !== 'object') throw new Error('回答不完整');
+        const merged = M.merge3(collect(), remote.doc, M.trustedBase(base, remote, loadSent()));
         merged.daily = window.Daily.fix(merged.daily);
         const fm = M.fingerprint(merged);
-        if (fm !== M.fingerprint(collect())) apply(merged);
+        // The page gets its own copy: what is tapped while the upload runs is not part of it.
+        if (fm !== M.fingerprint(collect())) apply(JSON.parse(JSON.stringify(merged)));
         if (fm !== M.fingerprint(remote.doc)) {
+          saveSent(Object.assign(loadSent(), { print: M.hash(fm) }));
           const put = await call('PUT', '/api/state', { baseRev: remote.rev, doc: merged });
           if (put.status === 409) continue;
           if (put.status === 401) { S.loggedIn = false; return; }
           if (put.status !== 200) throw new Error('保存失败 ' + put.status);
+          if (typeof put.data.rev !== 'number') throw new Error('回答不完整');
           remote.rev = put.data.rev;
         }
-        if (!got.data.same || !base || base.rev !== remote.rev) saveBase(remote.rev, merged);
+        if (!got.data.same || base.rev !== remote.rev || base.out) saveBase(remote.rev, merged);
+        localStorage.removeItem(SENT_KEY);
         S.last = Date.now();
         S.error = '';
         S.wasIn = true;
@@ -230,17 +273,24 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
      already done. The page is about to be frozen, so only today's check-ins go, in one request
      the browser finishes by itself; the full sync follows when the app is next open. */
   function flushChecks() {
-    if (!S.loggedIn) return;
+    if (S.loggedIn === false) return;
     const base = loadBase();
-    if (!base) return;
+    if (!base || base.out) return;
+    const sent = loadSent();
+    const told = Object.assign({}, sent.checks);
     const day = today();
     const now = (window.Daily.get().checks || {})[day] || {};
     const old = ((base.doc.daily || {}).checks || {})[day] || {};
     const checks = {};
-    new Set(Object.keys(now).concat(Object.keys(old))).forEach(h => {
-      if (JSON.stringify(now[h]) !== JSON.stringify(old[h])) checks[h] = now[h] || null;
+    const before = Object.keys(told).filter(k => k.startsWith(day + '\t')).map(k => k.slice(day.length + 1));
+    new Set(Object.keys(now).concat(Object.keys(old), before)).forEach(h => {
+      const k = day + '\t' + h, is = now[h] ? JSON.stringify(now[h]) : null;
+      if (is === (old[h] ? JSON.stringify(old[h]) : null) && (!(k in told) || told[k] === is)) return;
+      checks[h] = now[h] || null;
+      told[k] = is;
     });
     if (!Object.keys(checks).length) return;
+    saveSent(Object.assign(sent, { checks: told }));
     fetch('/api/checks', {
       method: 'POST', credentials: 'same-origin', keepalive: true,
       headers: { 'X-Eureka': '1', 'Content-Type': 'application/json' },
@@ -283,6 +333,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     try { await call('POST', '/api/logout', {}); } catch (e) { return '连不上服务器，稍后再试'; }
     S.loggedIn = false;
     S.wasIn = false;
+    const base = loadBase();
+    if (base) localStorage.setItem(BASE_KEY, JSON.stringify(Object.assign(base, { out: true })));
     window.Daily.renderSync();
     return '';
   }

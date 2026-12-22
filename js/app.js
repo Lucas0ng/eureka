@@ -185,8 +185,16 @@ function unplant(taskId) {
   forest.planted = forest.planted.filter(x => x !== p);
   saveForest();
 }
-function grantBonus() {
+/* from: the day whose completion earned it, so undoing that check-in takes it back. */
+function grantBonus(from) {
+  if (forest.focusBonus) return;
   forest.focusBonus = 1;
+  forest.bonusFrom = from || '';
+  saveForest();
+}
+function revokeBonus(from) {
+  if (!forest.focusBonus || forest.bonusFrom !== from) return;
+  forest.focusBonus = 0;
   saveForest();
 }
 /* Ideas finished before there were trees get one each, once. */
@@ -245,6 +253,7 @@ function celebrate(info) {
   if (!info || (info.tree.tier !== 'epic' && info.tree.tier !== 'legendary')) return;
   if (isOpen('focus')) { pendingReveal = info; return; }
   const tree = info.tree;
+  $('toast').classList.remove('show', 'act');   // it would lie over the button
   $('reveal').classList.toggle('legendary', tree.tier === 'legendary');
   $('revealKicker').textContent = info.first ? '第一次遇到' : '又遇到了';
   $('revealArt').replaceChildren(Stickers.treeImg(tree));
@@ -309,7 +318,7 @@ function toast(text, opts) {
   t.classList.toggle('act', !!opts.undo);
   t.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(hide, opts.undo ? 5000 : 2200);
+  toastTimer = setTimeout(hide, opts.undo ? 5000 : Math.max(2200, text.length * 140));
 }
 function confetti() {
   if (reduceMotion()) return;
@@ -404,7 +413,7 @@ function closeSheet() {
 function openSheet(build, onClose) {
   const panel = $('sheetPanel');
   clearTimeout(sheetTimer);
-  $('toast').classList.remove('show', 'act');
+  if (!isOpen('sheet')) $('toast').classList.remove('show', 'act');
   if (sheetClosed) sheetClosed();
   sheetClosed = onClose || null;
   panel.replaceChildren(el('div', 'grab'));
@@ -437,8 +446,8 @@ function setView(next) {
     if (on) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
   });
-  if (!locked) window.scrollTo(0, 0);
   render();
+  if (!locked) window.scrollTo(0, 0);
 }
 /* Only the view on screen is drawn; setView draws the next one. */
 function render() {
@@ -626,9 +635,11 @@ function sheetText(panel, id, value, placeholder, rows) {
   setTimeout(() => { if (ta.isConnected && isOpen('sheet')) ta.focus(); }, 280);
   return ta;
 }
+/* A key that belongs to the Chinese input method; Safari only marks it with 229. */
+function inIme(e) { return e.isComposing || e.keyCode === 229; }
 function onEnter(ta, fn) {
   ta.addEventListener('keydown', e => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); fn(); }
+    if (e.key === 'Enter' && !e.shiftKey && !inIme(e)) { e.preventDefault(); fn(); }
   });
 }
 function openSplit(it) {
@@ -835,7 +846,7 @@ function syncFocusUI() {
     $('fPrimary').textContent = '休息 5 分钟';
     $('fDone').textContent = '标记做完';
     $('fHint').textContent = forest && forest.focusBonus
-      ? '先休息一下，再决定继续还是换一件。下一张贴纸更容易稀有。'
+      ? '先休息一下，再决定继续还是换一件。下一张贴纸更可能是稀有的。'
       : '先休息一下，再决定继续还是换一件。';
   } else if (mode === 'break') {
     $('fPrimary').textContent = running ? '暂停' : '继续';
@@ -1067,7 +1078,7 @@ async function readBackup(file) {
 /* ---------- wiring ---------- */
 function bind() {
   document.querySelectorAll('.tabbar button').forEach(b => {
-    b.addEventListener('click', () => setView(b.dataset.view));
+    b.addEventListener('click', () => { window.Daily.toThisWeek(); setView(b.dataset.view); });
   });
   document.querySelectorAll('[data-add]').forEach(b => {
     b.addEventListener('click', () => addItem(b.dataset.add));
@@ -1122,7 +1133,12 @@ function bind() {
   $('fDone').addEventListener('click', completeFocused);
   $('fExit').addEventListener('click', endFocus);
   $('fNote').addEventListener('click', openQuickNote);
-  $('fCont').addEventListener('click', () => startFocus(focusId, true));
+  $('fCont').addEventListener('click', () => {
+    const it = itemById(focusId);
+    if (it && !it.done) { startFocus(focusId, true); return; }
+    endFocus();
+    toast('这件已经做完或删掉了');
+  });
   $('fSwap').addEventListener('click', swapFromFocus);
   document.querySelectorAll('#lens button').forEach(b => {
     b.addEventListener('click', () => {
@@ -1136,7 +1152,7 @@ function bind() {
   });
   $('sheetBackdrop').addEventListener('click', closeSheet);
   document.addEventListener('keydown', e => {
-    if (e.key !== 'Escape') return;
+    if (e.key !== 'Escape' || inIme(e)) return;
     const top = LAYERS.find(isOpen);
     if (top === 'sheet') closeSheet();
     else if (top === 'focus') endFocus();

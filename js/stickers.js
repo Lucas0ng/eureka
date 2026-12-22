@@ -110,7 +110,7 @@
       'a' + r + ' ' + r + ' 0 0 1 -' + r + ' ' + r + 'h-' + N(w - 2 * r) + 'a' + r + ' ' + r + ' 0 0 1 -' + r + ' -' + r +
       'v-' + N(h - 2 * r) + 'a' + r + ' ' + r + ' 0 0 1 ' + r + ' -' + r + 'Z';
   }
-  /* opts: { cells:[{ key, done:[bool per habit], today, future }], habits, cols | rows, size, gap, labels }
+  /* opts: { cells:[{ key, blocks:[color or ''], today, future }], cols | rows, size, gap, labels }
      cols fills row by row (66 days); rows fills column by column (the year, one column a week). */
   function quilt(opts) {
     const size = opts.size, gap = opts.gap, step = size + gap;
@@ -123,19 +123,19 @@
     const rows = opts.rows || Math.ceil(n / opts.cols);
     const w = cols * step - gap + 4;
     const h = top + rows * step - gap + 2;
-    const grid = dayGrid(opts.habits.length);
     const inner = size >= 20 ? 1.5 : 1;
-    const bw = (size - inner * (grid[0] - 1)) / grid[0];
-    const bh = (size - inner * (grid[1] - 1)) / grid[1];
     const r = Math.min(size * 0.14, 4);
     let empty = '', future = '', mark = '';
-    const fills = opts.habits.map(() => '');
+    const fills = {};
     opts.cells.forEach((cell, i) => {
       const p = pos(i);
       if (cell.future) { future += box(p[0] + 0.5, p[1] + 0.5, size - 1, size - 1, r + 1); return; }
-      opts.habits.forEach((hab, j) => {
+      const grid = dayGrid(cell.blocks.length);
+      const bw = (size - inner * (grid[0] - 1)) / grid[0];
+      const bh = (size - inner * (grid[1] - 1)) / grid[1];
+      cell.blocks.forEach((color, j) => {
         const b = box(p[0] + (j % grid[0]) * (bw + inner), p[1] + Math.floor(j / grid[0]) * (bh + inner), bw, bh, Math.min(r, bw / 2.5));
-        if (cell.done[j]) fills[j] += b; else empty += b;
+        if (color) fills[color] = (fills[color] || '') + b; else empty += b;
       });
       if (cell.today) mark = '<path class="q-today" d="' + box(p[0] - 2, p[1] - 2, size + 4, size + 4, r + 2) + '"/>';
     });
@@ -143,7 +143,7 @@
     const holder = document.createElement('template');
     holder.innerHTML = '<svg class="quilt" viewBox="0 0 ' + N(w) + ' ' + N(h) + '" role="img">' + text +
       '<path class="q-future" d="' + future + '"/><path class="q-empty" d="' + empty + '"/>' +
-      fills.map((d, j) => '<path d="' + d + '" fill="' + colorOf(opts.habits[j]).c + '"/>').join('') + mark + '</svg>';
+      Object.keys(fills).map(c => '<path d="' + fills[c] + '" fill="' + c + '"/>').join('') + mark + '</svg>';
     const svg = holder.content.firstElementChild;
     svg.setAttribute('width', N(w));
     svg.setAttribute('height', N(h));

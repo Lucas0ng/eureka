@@ -182,3 +182,11 @@ def test_failed_push_is_tried_again(client, monkeypatch):
     for mi in (0, 1, 2):
         m.reminder_tick(datetime(2026, 12, 14, 15, mi, tzinfo=m.TZ))
     assert len(calls) == 2
+
+
+def test_habit_at_the_evening_summary_time(client):
+    _, m = client
+    doc = {"daily": {"habits": [{"id": "x", "name": "x", "time": "22:30"}], "checks": {}}}
+    now = lambda mi: datetime(2026, 12, 14, 22, mi, tzinfo=m.TZ)
+    assert [t for t, _ in m.due_reminders(doc, now(30), set())] == ["h:x"]
+    assert m.due_reminders(doc, now(31), {"h:x"}) == []

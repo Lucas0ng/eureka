@@ -28,7 +28,8 @@
 
   let D;
   let gateId = null;
-  let weekAt = '';        // Monday of the week shown on the progress page
+  let weekAt = '';        // Monday of the week shown on the progress page, '' for this week
+  let dayShown = '';      // the day whose sheet is open
   let pastShown = 7;
   let slapped = '';       // the sticker that was just earned, animated once
   let drawnDay = '';
@@ -62,18 +63,26 @@
   function upgradeHabits(d) {
     const talk = d.habits.find(h => h.id === 'h-talk');
     const echo = d.habits.find(h => h.id === 'h-echo');
-    if (!talk || talk.archived || talk.name !== '开口说英语' || !echo) return;
+    if (!talk || talk.archived || talk.name !== '开口说英语' || !echo || d.habits.some(h => h.id === 'h-aes')) return;
     const now = Date.now();
     const next = defaults();
     Object.assign(talk, { archived: true, updatedAt: now });
     Object.assign(echo, next.find(h => h.id === 'h-echo'), { remind: echo.remind, updatedAt: now });
-    if (!d.habits.some(h => h.id === 'h-aes')) d.habits.push(next.find(h => h.id === 'h-aes'));
+    d.habits.push(next.find(h => h.id === 'h-aes'));
     d.habits.forEach(h => {
       const o = { 'h-aes': 1, 'h-echo': 2, 'h-kor': 3, 'h-med': 4 }[h.id];
       if (o && h.order !== o) Object.assign(h, { order: o, updatedAt: now });
     });
   }
-  function load() { D = fix(loadRaw(DAILY_KEY)); }
+  function load() { take(loadRaw(DAILY_KEY)); }
+  /* Earlier versions left the tree standing when a check-in was cancelled. */
+  function take(v) {
+    D = fix(v);
+    forest.planted = forest.planted.filter(p => {
+      const m = /^h:([^:]+):(.+)$/.exec(p.taskId || '');
+      return !m || checkOf(m[1], m[2]);
+    });
+  }
   function saveD() { store(DAILY_KEY, D); }
   load();
 
@@ -136,26 +145,28 @@
     slapped = key;
     const isToday = day === today();
     const all = isToday && countOn(day) === habits().length;
-    if (all) { grantBonus(); confetti(); }
+    if (all) { grantBonus(day); confetti(); }
     vibrate(20);
     render();
     slapped = '';
-    toast(all ? '全部完成，下一张更容易稀有'
+    toast(all ? '全部完成，下一张贴纸更可能是稀有的'
       : !isToday ? dateText(day) + '补上了'
       : D.vision.text ? '又为「' + shortVision() + '」投了一票'
       : info ? '得到「' + info.tree.name + '」贴纸' : '打卡了',
-    { tree: info && info.tree, undo: () => uncheck(hid, day, true) });
+    { tree: info && info.tree, undo: () => { uncheck(hid, day, true); if (dayShown === day) openDay(day); } });
     celebrate(info);
     if (window.EurekaSync) window.EurekaSync.schedule(0);
   }
   function uncheck(hid, day, quiet) {
-    if (!checkOf(day, hid)) return;
+    const rec = checkOf(day, hid);
+    if (!rec) return;
     delete D.checks[day][hid];
     if (!Object.keys(D.checks[day]).length) delete D.checks[day];
     saveD();
     unplant('h:' + day + ':' + hid);
+    revokeBonus(day);
     render();
-    if (!quiet) toast('取消了');
+    if (!quiet) toast('取消了', { undo: () => { check(hid, rec, day); if (dayShown === day) openDay(day); } });
     if (window.EurekaSync) window.EurekaSync.schedule(0);
   }
   function shortVision() {
@@ -233,7 +244,7 @@
       };
       head.append(step(-1, '前一天', 'M15 5l-7 7 7 7'), el('h3', 'sheet-title', dayLabel(day)), step(1, '后一天', 'M9 5l7 7-7 7'));
       panel.appendChild(head);
-      D.habits.filter(h => !h.archived || checkOf(day, h.id)).forEach(h => {
+      shownHabits([day]).forEach(h => {
         const rec = checkOf(day, h.id);
         const b = el('button', 'day-row' + (rec ? ' done' : ''));
         paint(b, h);
@@ -255,7 +266,8 @@
       const box = el('div');
       panel.appendChild(box);
       j = journal(box, day);
-    }, () => { j.commit(); if (view !== 'home') render(); });
+    }, () => { dayShown = ''; j.commit(); render(); });
+    dayShown = day;
   }
 
   /* ---------- journal ---------- */
@@ -308,8 +320,8 @@
       refresh() {
         if (!box.isConnected) { journals.delete(api); return; }
         if (!api.dirty) {
-          if (document.activeElement !== win) win.value = rec().win || '';
-          if (document.activeElement !== text) text.value = rec().text || '';
+          if (win.value.trim() !== (rec().win || '')) win.value = rec().win || '';
+          if (text.value.trim() !== (rec().text || '')) text.value = rec().text || '';
         }
         moods.classList.toggle('picked', !!rec().mood);
         moods.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.mood === rec().mood ? 'true' : 'false'));
@@ -325,7 +337,7 @@
     };
     win.addEventListener('input', typed);
     text.addEventListener('input', typed);
-    win.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) win.blur(); });
+    win.addEventListener('keydown', e => { if (e.key === 'Enter' && !inIme(e)) win.blur(); });
     box.addEventListener('focusin', () => api.refresh());
     box.addEventListener('focusout', () => { api.commit(); setTimeout(() => api.refresh(), 200); });
     moods.addEventListener('click', e => {
@@ -428,11 +440,14 @@
     if (onTap) { box.addEventListener('click', onTap); li.appendChild(box); }
     return li;
   }
+  /* One block per habit; a stopped habit still shows on the days it was done. */
   function dayCell(day, t) {
-    return { key: day, done: habits().map(h => !!checkOf(day, h.id)), today: day === t, future: day > t };
+    const blocks = shownHabits([day]).map(h => checkOf(day, h.id) ? Stickers.colorOf(h).c : '');
+    return { key: day, blocks, any: blocks.some(Boolean), today: day === t, future: day > t };
   }
+  function shownHabits(days) { return D.habits.filter(h => !h.archived || days.some(d => checkOf(d, h.id))); }
   function putQuilt(box, opts, label) {
-    const q = Stickers.quilt(Object.assign({ habits: habits() }, opts));
+    const q = Stickers.quilt(opts);
     q.svg.setAttribute('aria-label', label);
     q.svg.addEventListener('click', e => { const c = q.at(e); if (c && !c.future) openDay(c.key); });
     box.replaceChildren(q.svg);
@@ -441,7 +456,7 @@
     const start = nth <= HABIT_GOAL ? firstDay() : addDays(t, 1 - HABIT_GOAL);
     const cells = [];
     for (let i = 0; i < HABIT_GOAL; i++) cells.push(dayCell(addDays(start, i), t));
-    const active = cells.filter(c => c.done.some(Boolean)).length;
+    const active = cells.filter(c => c.any).length;
     $('daysTitle').textContent = nth <= HABIT_GOAL ? '66 天' : '最近 66 天';
     $('daysNote').textContent = active ? active + ' 天做过' : '';
     putQuilt($('days66'), { cells, cols: 11, size: 26, gap: 5 }, '66 天里有 ' + active + ' 天做过至少一件');
@@ -451,7 +466,6 @@
   function renderProgress() {
     const t = today();
     const ws = weekStart(t);
-    if (!weekAt || weekAt > ws) weekAt = ws;
     const vt = (D.vision.text || '').trim();
     $('visionText').textContent = vt || '写下你想成为的人';
     const votes = weekDays(ws).reduce((n, d) => n + Object.keys(D.checks[d] || {}).length, 0);
@@ -500,24 +514,25 @@
     return dateText(ws) + ' 到 ' + (end.slice(5, 7) === ws.slice(5, 7) ? dayDate(end).getDate() + '日' : dateText(end));
   }
   function renderWeek(t) {
-    const days = weekDays(weekAt);
-    const end = days[6];
     const now = weekStart(t);
+    const at = weekAt && weekAt < now ? weekAt : now;
+    const days = weekDays(at);
+    const end = days[6];
     const firstTree = forest.planted.reduce((m, p) => { const k = plantDay(p); return p.at && k < m ? k : m; }, firstDay());
-    $('wkTitle').textContent = weekName(weekAt, t);
-    $('wkPrev').disabled = weekAt <= weekStart(firstTree);
-    $('wkNext').disabled = weekAt >= now;
+    $('wkTitle').textContent = weekName(at, t);
+    $('wkPrev').disabled = at <= weekStart(firstTree);
+    $('wkNext').disabled = at >= now;
 
-    const trees = forest.planted.filter(p => { const k = plantDay(p); return k >= weekAt && k <= end && treeById(p.treeId); })
+    const trees = forest.planted.filter(p => { const k = plantDay(p); return k >= at && k <= end && treeById(p.treeId); })
       .sort((a, b) => a.at - b.at)
       .map(p => ({ id: p.id, tree: treeById(p.treeId), flip: p.flip, label: treeById(p.treeId).name + '，' + dayLabel(plantDay(p)) }));
-    Island.draw($('island'), trees, weekAt === now ? new Date().getHours() : 12, openTree);
-    if (!trees.length) $('island').appendChild(el('p', 'isle-empty', weekAt === now ? '这周做完的第一件事，会种在这里' : '这一周没有贴纸'));
+    Island.draw($('island'), trees, at === now ? new Date().getHours() : 12, openTree);
+    if (!trees.length) $('island').appendChild(el('p', 'isle-empty', at === now ? '这周做完的第一件事，会种在这里' : '这一周没有贴纸'));
 
     const table = $('wkTable');
     table.replaceChildren(el('span'));
     days.forEach((d, i) => table.appendChild(el('span', 'wt-day' + (d === t ? ' today' : ''), WEEKDAYS[i])));
-    habits().forEach(h => {
+    shownHabits(days).forEach(h => {
       table.appendChild(el('span', 'wt-name', h.name));
       days.forEach(d => {
         const done = !!checkOf(d, h.id);
@@ -532,10 +547,10 @@
     });
 
     const rows = [];
-    const hard = hardWins(weekAt, end);
+    const hard = hardWins(at, end);
     const line = text => { const li = el('li'); li.appendChild(el('span', null, text)); rows.push(li); };
     if (hard) line('赢了 ' + hard + ' 次难的，累计 ' + hardWins('', '9999') + ' 次');
-    const g = gatesIn(weekAt, end);
+    const g = gatesIn(at, end);
     if (g.length) line('想刷手机 ' + g.length + ' 次，' + turned(g) + ' 次关掉或转去做事');
     days.forEach((d, i) => {
       const j = D.journal[d];
@@ -557,7 +572,7 @@
     for (let i = 0; i < weeks * 7; i++) {
       const c = dayCell(addDays(start, i), t);
       cells.push(c);
-      if (c.done.some(Boolean)) active++;
+      if (c.any) active++;
       const day = +c.key.slice(8);
       if (i % 7 === 0 && (i === 0 ? day <= 21 : day <= 7)) labels.push({ i, text: +c.key.slice(5, 7) + '月' });
     }
@@ -905,7 +920,7 @@
       else if (btn.dataset.act === 'toggle' && !checkOf(day, h.id)) check(h.id);
       else openDetail(h.id, day);
     });
-    $('pill').addEventListener('click', () => setView('stats'));
+    $('pill').addEventListener('click', () => { weekAt = ''; setView('stats'); });
     $('weekBanner').addEventListener('click', () => {
       D.settings.weekSeen = today();
       saveD();
@@ -913,8 +928,14 @@
       setView('stats');
       $('weekCard').scrollIntoView({ block: 'start' });
     });
-    $('wkPrev').addEventListener('click', () => { weekAt = addDays(weekAt, -7); renderWeek(today()); });
-    $('wkNext').addEventListener('click', () => { weekAt = addDays(weekAt, 7); renderWeek(today()); });
+    const step = n => {
+      const now = weekStart(today());
+      const next = addDays(weekAt || now, n);
+      weekAt = next < now ? next : '';
+      renderWeek(today());
+    };
+    $('wkPrev').addEventListener('click', () => step(-7));
+    $('wkNext').addEventListener('click', () => step(7));
     $('visionEdit').addEventListener('click', openVision);
     $('eviNext').addEventListener('click', () => {
       D.settings.evi = ((D.settings.evi || 0) + 1) % EVIDENCE.length;
@@ -963,12 +984,13 @@
 
   window.Daily = {
     get: () => D,
-    set: v => { D = fix(v); },
+    set: take,
     fix,
     save: saveD,
     render: draw,
     renderSettings,
     renderSync,
+    toThisWeek: () => { weekAt = ''; },
     reloadIfChanged,
     commitJournals,
     habitName: id => { const h = habitById(id); return h ? h.name : ''; },

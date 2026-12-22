@@ -61,10 +61,32 @@ assert.strictEqual(M.merge3(el, er, base).items[0].text, '晚改的');
 assert.strictEqual(M.merge3(er, el, base).items[0].text, '晚改的');
 
 // the same check-in recorded on two devices earns one tree
-const tl = clone(base); tl.forest.planted = [{ id: 'old1', taskId: 'h:2026-12-14:h-kor', treeId: 'x', at: 5 }];
-const tr = clone(base); tr.forest.planted = [{ id: 'h:2026-12-14:h-kor', taskId: 'h:2026-12-14:h-kor', treeId: 'x', at: 9 }];
+const tl = clone(base); tl.daily.checks['2026-12-14'] = { 'h-kor': { at: 5 } };
+tl.forest.planted = [{ id: 'old1', taskId: 'h:2026-12-14:h-kor', treeId: 'x', at: 5 }];
+const tr = clone(base); tr.daily.checks['2026-12-14'] = { 'h-kor': { at: 5 } };
+tr.forest.planted = [{ id: 'h:2026-12-14:h-kor', taskId: 'h:2026-12-14:h-kor', treeId: 'x', at: 9 }];
 m = M.merge3(tl, tr, base);
 assert.deepStrictEqual(m.forest.planted.map(p => p.id), ['old1']);
+
+// a tree whose check-in was cancelled goes too
+const orphan = clone(tl); orphan.daily.checks = {};
+assert.deepStrictEqual(M.merge3(orphan, orphan, orphan).forest.planted, []);
+
+// which base may be trusted
+assert.strictEqual(M.trustedBase({ rev: 9, doc: base }, { rev: 0, doc: {} }, null), null, 'a new empty server deletes nothing');
+assert.strictEqual(M.trustedBase({ rev: 9, doc: base }, { rev: 4, doc: r2 }, null), null, 'nor does an older restored one');
+assert.strictEqual(M.merge3(l2, {}, M.trustedBase({ rev: 9, doc: base }, { rev: 0, doc: {} }, null)).items.length, 1);
+assert.strictEqual(M.trustedBase({ rev: 9, doc: base }, { rev: 10, doc: r2 }, null), base);
+// saved but the answer was lost, then cancelled here: it stays cancelled
+const sentAll = { print: M.hash(M.fingerprint(l2)) };
+m = M.merge3(base, l2, M.trustedBase({ rev: 9, doc: base }, { rev: 10, doc: l2 }, sentAll));
+assert.deepStrictEqual(m.daily.checks, {});
+// the same for a check-in sent while leaving the app
+const sentOne = { checks: { ['2026-12-14\th-kor']: JSON.stringify({ at: 1 }) } };
+m = M.merge3(base, l2, M.trustedBase({ rev: 9, doc: base }, { rev: 10, doc: l2 }, sentOne));
+assert.deepStrictEqual(m.daily.checks, {});
+// ... but one another device made is kept
+assert.ok(M.merge3(base, l2, M.trustedBase({ rev: 9, doc: base }, { rev: 10, doc: l2 }, null)).daily.checks['2026-12-14']);
 
 // a save whose answer was lost: merging the same change again changes nothing
 m = M.merge3(l2, l2, base);

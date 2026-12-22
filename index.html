@@ -168,7 +168,7 @@
         <h2 id="pickText"></h2>
         <p id="pickMeta" class="meta"></p>
         <button type="button" id="pickFocus" class="btn primary block">现在只做这一件</button>
-        <button type="button" id="pickSplit" class="btn soft block">拆成 5 分钟</button>
+        <button type="button" id="pickSplit" class="btn soft block">拆出 5 分钟的第一步</button>
       </section>
       <div class="seg" id="segs" role="group" aria-label="清单">
         <button type="button" class="on" data-tab="now" aria-pressed="true">立刻去做</button>
@@ -184,7 +184,8 @@
         <h2 class="card-title">计划</h2>
         <form class="plan-add" id="planForm">
           <input id="planText" class="field-input" type="text" maxlength="120" placeholder="组会汇报、雅思口语考试" aria-label="计划">
-          <input id="planDate" class="field-input" type="date" aria-label="日期">
+          <label class="meta" for="planDate">日期</label>
+          <input id="planDate" class="field-input" type="date">
           <button type="submit" class="btn soft">加上</button>
         </form>
         <ul id="planList" class="plan-list"></ul>

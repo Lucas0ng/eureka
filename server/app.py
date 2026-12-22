@@ -206,7 +206,7 @@ def _mins(hhmm: str) -> int | None:
 
 def due_reminders(doc: dict, now: datetime, already: set[str]) -> list[tuple[str, dict]]:
     """Which reminders to send now. Each habit once, only after its time and only if not done today;
-    plus one in the evening for the habits whose time had passed by then and that are still open.
+    plus one in the evening for the habits whose time was before it and that are still open.
     Nothing is sent more than two hours late."""
     daily = doc.get("daily") or {}
     if not (daily.get("settings") or {}).get("pushOn", True):
@@ -228,7 +228,7 @@ def due_reminders(doc: dict, now: datetime, already: set[str]) -> list[tuple[str
     ca = _mins(CATCH_ALL)
     if ca is not None and 0 <= now_m - ca <= 120 and "all" not in already:
         fresh = {tag for tag, _ in out}
-        left = [h for t, h in open_now if t <= ca and "h:" + str(h.get("id")) not in fresh]
+        left = [h for t, h in open_now if t < ca and "h:" + str(h.get("id")) not in fresh]
         if left:
             names = "、".join(h.get("name") or "" for h in left)
             out.append(("all", {"title": "今天还剩 " + str(len(left)) + " 件", "body": names + "。只做最小版本也算。", "tag": "eureka-all", "url": "/"}))
