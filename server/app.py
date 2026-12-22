@@ -64,6 +64,7 @@ def init_db() -> None:
         con.execute("CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK (id = 1), rev INTEGER NOT NULL, doc TEXT NOT NULL, updated_at REAL NOT NULL)")
         con.execute("CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, sub TEXT NOT NULL, created_at REAL NOT NULL)")
         con.execute("CREATE TABLE IF NOT EXISTS push_sent (day TEXT NOT NULL, tag TEXT NOT NULL, PRIMARY KEY (day, tag))")
+        con.execute("CREATE TABLE IF NOT EXISTS received (id TEXT PRIMARY KEY, at REAL NOT NULL)")
         con.execute("INSERT OR IGNORE INTO state (id, rev, doc, updated_at) VALUES (1, 0, '{}', ?)", (time.time(),))
 
 
@@ -73,14 +74,24 @@ def read_state() -> tuple[int, dict]:
     return rev, json.loads(doc)
 
 
-def write_state(base_rev: int, doc: dict) -> int | None:
-    """Save doc if nobody saved since base_rev. Returns the new rev, or None on conflict."""
+def write_state(base_rev: int, doc: dict, ids: list[str] = []) -> int | None:
+    """Save doc if nobody saved since base_rev. Returns the new rev, or None on conflict.
+    ids name what was sent and are remembered in the same step, so a device whose answer got lost can ask
+    whether it arrived."""
     raw = json.dumps(doc, ensure_ascii=False, separators=(",", ":"))
     with _db_lock, closing(db()) as con, con:
         cur = con.execute("UPDATE state SET rev = rev + 1, doc = ?, updated_at = ? WHERE id = 1 AND rev = ?", (raw, time.time(), base_rev))
         if cur.rowcount != 1:
             return None
+        con.executemany("INSERT OR IGNORE INTO received (id, at) VALUES (?, ?)", [(i[:40], time.time()) for i in ids if i])
+        con.execute("DELETE FROM received WHERE at < ?", (time.time() - 90 * 86400,))
         return con.execute("SELECT rev FROM state WHERE id = 1").fetchone()[0]
+
+
+def received(ids: list[str]) -> list[str]:
+    ids = [i for i in ids if i][:50]
+    with closing(db()) as con:
+        return [i for i in ids if con.execute("SELECT 1 FROM received WHERE id = ?", (i,)).fetchone()]
 
 
 # ---------------------------------------------------------------- auth
@@ -348,14 +359,15 @@ def logout():
 
 
 @app.get("/api/state")
-def get_state(req: Request, resp: Response, have: int = -1):
-    """have: the version the device already holds; if nothing changed since, the document is not sent again."""
+def get_state(req: Request, resp: Response, have: int = -1, sent: str = ""):
+    """have: the version the device already holds; if nothing changed since, the document is not sent again.
+    sent: ids of requests it got no answer to; got lists the ones that did arrive."""
     require_login(req)
     renew_login(req, resp)
     rev, doc = read_state()
     if rev == have:
         return {"rev": rev, "same": True}
-    return {"rev": rev, "doc": doc}
+    return {"rev": rev, "doc": doc, "got": received(sent.split(","))}
 
 
 @app.put("/api/state")
@@ -366,7 +378,7 @@ async def put_state(req: Request):
     base = data.get("baseRev")
     if not isinstance(doc, dict) or not isinstance(base, int):
         raise HTTPException(400, "格式不对")
-    rev = write_state(base, doc)
+    rev = write_state(base, doc, [str(data.get("id") or "")])
     if rev is None:
         cur, cur_doc = read_state()
         return JSONResponse({"error": "conflict", "rev": cur, "doc": cur_doc}, status_code=409)
@@ -375,8 +387,10 @@ async def put_state(req: Request):
 
 @app.post("/api/checks")
 async def post_checks(req: Request):
-    """A few check-ins of one day, sent as the app is being closed: {day, checks: {habit: record | null}}.
-    The full sync that follows later brings the same records and finds them already here."""
+    """Check-ins of one day, sent as the app is being closed: {day, checks: {habit: {id, rec, was, unless}}}.
+    rec is the record, or null for a cancelled one. was: the records of this device that may be here;
+    a different one came from another device and is left for the full sync, which merges.
+    unless: earlier requests with the same content; if one of them arrived, this is old news."""
     require_login(req)
     data = await read_json(req)
     day, checks = data.get("day"), data.get("checks")
@@ -388,18 +402,24 @@ async def post_checks(req: Request):
             raise HTTPException(409, "还没有同步过")
         days = doc.setdefault("daily", {}).setdefault("checks", {})
         today = dict(days.get(day) or {})
-        for hid, rec in checks.items():
+        ids = []
+        for hid, c in checks.items():
+            c = c if isinstance(c, dict) else {}
+            cur, rec = today.get(hid), c.get("rec")
+            if (cur is not None and cur != rec and cur not in (c.get("was") or [])) or received([str(i) for i in c.get("unless") or []]):
+                continue
+            ids.append(str(c.get("id") or ""))
             if isinstance(rec, dict):
                 today[hid] = rec
             else:
                 today.pop(hid, None)
-        if today == (days.get(day) or {}):
-            return {"rev": rev}
         if today:
             days[day] = today
         else:
             days.pop(day, None)
-        new = write_state(rev, doc)
+        if not ids:
+            return {"rev": rev}
+        new = write_state(rev, doc, ids)
         if new is not None:
             return {"rev": new}
     raise HTTPException(409, "稍后再试")

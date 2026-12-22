@@ -482,7 +482,6 @@ textarea { resize: none; }
 .sheet .pair .btn { margin-top: 0; }
 .sheet .pair { margin-top: 14px; }
 .sheet .sheet-input + .chip, .sheet .field + .chip { margin-top: 2px; }
-.sheet .chip-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .sheet-action { display: block; width: 100%; min-height: 50px; margin-top: 6px; border-top: 1px solid var(--line); font-weight: 700; text-align: left; }
 .sheet-action.danger { color: var(--danger); }
 .sheet-art { width: 150px; margin: 4px auto 6px; }

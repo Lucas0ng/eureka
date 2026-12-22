@@ -173,7 +173,7 @@ function plant(taskId, at, hard) {
   if (!tree) return null;
   const first = !forest.planted.some(p => p.treeId === tree.id);
   const planted = { id: key, taskId: key, treeId: tree.id, at: at || Date.now(), flip: rnd() < 0.45 };
-  if (bonus) { planted.boost = 1; forest.focusBonus = 0; }
+  if (bonus) { planted.boost = 1; planted.boostFrom = forest.bonusFrom || ''; forest.focusBonus = 0; }
   forest.planted.push(planted);
   saveForest();
   return { tree, planted, first };
@@ -181,15 +181,15 @@ function plant(taskId, at, hard) {
 function unplant(taskId) {
   const p = treeFor(taskId);
   if (!p) return;
-  if (p.boost) forest.focusBonus = 1;
+  if (p.boost) { forest.focusBonus = 1; forest.bonusFrom = p.boostFrom || ''; }
   forest.planted = forest.planted.filter(x => x !== p);
   saveForest();
 }
 /* from: the day whose completion earned it, so undoing that check-in takes it back. */
 function grantBonus(from) {
-  if (forest.focusBonus) return;
+  if (forest.focusBonus && from) return;
   forest.focusBonus = 1;
-  forest.bonusFrom = from || '';
+  forest.bonusFrom = from || '';   // one earned by a focus round stays whatever happens to the day
   saveForest();
 }
 function revokeBonus(from) {

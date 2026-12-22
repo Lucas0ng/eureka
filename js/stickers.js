@@ -102,7 +102,7 @@
   /* ---------- day cells ---------- */
   /* A day is a small square cut into one block per habit, always in the same place, so a glance
      tells which habit was done. Many days are drawn as one path per color. */
-  function dayGrid(n) { return n <= 1 ? [1, 1] : n === 2 ? [2, 1] : n <= 4 ? [2, 2] : n <= 6 ? [3, 2] : [3, 3]; }
+  function dayGrid(n) { return n <= 1 ? [1, 1] : n === 2 ? [2, 1] : n <= 4 ? [2, 2] : n <= 6 ? [3, 2] : n <= 9 ? [3, 3] : [4, Math.ceil(n / 4)]; }
   function N(v) { return String(Math.round(v * 100) / 100); }
   function box(x, y, w, h, r) {
     r = Math.round(r * 100) / 100;

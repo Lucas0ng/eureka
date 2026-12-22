@@ -83,16 +83,26 @@ def test_login_renews(client):
 
 def test_checks_on_leaving(client):
     c, _ = client
-    body = {"day": "2026-12-14", "checks": {"h-kor": {"at": 1}}}
+    kor, med = {"at": 1}, {"at": 2}
+    body = {"day": "2026-12-14", "checks": {"h-kor": {"id": "a1", "rec": kor, "was": []}}}
+    day = lambda: c.get("/api/state").json()["doc"]["daily"]["checks"].get("2026-12-14")
+    send = lambda i, **checks: c.post("/api/checks", json={"day": "2026-12-14", "checks": {"h-kor": {"id": i, **checks}}})
     assert c.post("/api/checks", json=body).status_code == 401
     c.post("/api/login", json={"password": "correct horse"})
     assert c.post("/api/checks", json=body).status_code == 409      # nothing synced yet
-    c.put("/api/state", json={"baseRev": 0, "doc": {"daily": {"checks": {"2026-12-14": {"h-med": {"at": 2}}}}}})
-    assert c.post("/api/checks", json=body).json() == {"rev": 2}
-    assert c.post("/api/checks", json=body).json() == {"rev": 2}    # sent twice, saved once
-    assert set(c.get("/api/state").json()["doc"]["daily"]["checks"]["2026-12-14"]) == {"h-kor", "h-med"}
-    c.post("/api/checks", json={"day": "2026-12-14", "checks": {"h-kor": None, "h-med": None}})
-    assert c.get("/api/state").json()["doc"]["daily"]["checks"] == {}
+    c.put("/api/state", json={"id": "p1", "baseRev": 0, "doc": {"daily": {"checks": {"2026-12-14": {"h-med": med}}}}})
+    assert c.post("/api/checks", json=body).status_code == 200
+    assert day() == {"h-kor": kor, "h-med": med}
+    # a device that got no answer can ask what arrived
+    assert c.get("/api/state?sent=p1,zz,a1").json()["got"] == ["p1", "a1"]
+    # a cancel only removes this device's own record
+    send("a2", rec=None, was=[{"at": 99}])
+    assert "h-kor" in day() and c.get("/api/state?sent=a2").json()["got"] == []
+    send("a3", rec=None, was=[kor])
+    assert day() == {"h-med": med}
+    # the same news again, after it arrived and was cancelled elsewhere, does not bring it back
+    send("a4", rec=kor, was=[], unless=["a0", "a1"])
+    assert day() == {"h-med": med}
     assert c.post("/api/checks", json={"day": "x", "checks": {}}).status_code == 400
 
 

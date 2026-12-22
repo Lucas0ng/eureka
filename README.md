@@ -21,4 +21,4 @@ EUREKA_PASSWORD=test EUREKA_SECRET=$(python3 -c "import secrets;print(secrets.to
   .venv/bin/uvicorn server.app:app --port 8766
 ```
 
-测试：`node tests/merge.test.js`、`node tests/sw.test.js` 和 `pytest tests/`。部署见 `deploy/DEPLOY.md`。
+测试：`node tests/merge.test.js`、`node tests/sw.test.js`、`node tests/sync.sim.test.js`（随机模拟几台设备同步，约 10 秒）和 `pytest tests/`。部署见 `deploy/DEPLOY.md`。

@@ -4,7 +4,7 @@
    Loaded after app.js and uses its helpers (store, el, toast, openSheet, plant, today ...).
    Storage: eureka-daily-v1 = {
      habits: [{ id, name, min, ifThen, time:'HH:MM', unit, link, order, remind, color?, archived?, updatedAt }],
-     checks: { 'YYYY-MM-DD': { habitId: { at, qty, note, hard } } },   (days turn at 04:00, see today())
+     checks: { 'YYYY-MM-DD': { habitId: { at, qty, note, hard, u? } } },   (days turn at 04:00, see today())
      gates:  [{ id, app, at, choice: null|'do'|'close'|'pass', habitId? }],
      journal:{ 'YYYY-MM-DD': { win, mood, text, at } },
      plans:  [{ id, text, date, done, at, doneAt?, u? }],
@@ -160,13 +160,28 @@
   function uncheck(hid, day, quiet) {
     const rec = checkOf(day, hid);
     if (!rec) return;
+    const key = 'h:' + day + ':' + hid;
+    const tree = treeFor(key);
+    const before = [forest.focusBonus, forest.bonusFrom];
     delete D.checks[day][hid];
     if (!Object.keys(D.checks[day]).length) delete D.checks[day];
     saveD();
-    unplant('h:' + day + ':' + hid);
     revokeBonus(day);
+    unplant(key);
+    const after = [forest.focusBonus, forest.bonusFrom];
     render();
-    if (!quiet) toast('取消了', { undo: () => { check(hid, rec, day); if (dayShown === day) openDay(day); } });
+    // undo puts back exactly what was there, sticker and bonus included
+    if (!quiet) toast('取消了', { undo: () => {
+      if (checkOf(day, hid)) return;
+      D.checks[day] = Object.assign({}, D.checks[day], { [hid]: Object.assign(rec, { u: Date.now() }) });   // u: so another device can tell it is back
+      saveD();
+      if (tree && !treeFor(key)) forest.planted.push(tree);
+      if (forest.focusBonus === after[0] && forest.bonusFrom === after[1]) [forest.focusBonus, forest.bonusFrom] = before;
+      saveForest();
+      render();
+      if (dayShown === day) openDay(day);
+      if (window.EurekaSync) window.EurekaSync.schedule(0);
+    } });
     if (window.EurekaSync) window.EurekaSync.schedule(0);
   }
   function shortVision() {

@@ -77,16 +77,17 @@ assert.strictEqual(M.trustedBase({ rev: 9, doc: base }, { rev: 0, doc: {} }, nul
 assert.strictEqual(M.trustedBase({ rev: 9, doc: base }, { rev: 4, doc: r2 }, null), null, 'nor does an older restored one');
 assert.strictEqual(M.merge3(l2, {}, M.trustedBase({ rev: 9, doc: base }, { rev: 0, doc: {} }, null)).items.length, 1);
 assert.strictEqual(M.trustedBase({ rev: 9, doc: base }, { rev: 10, doc: r2 }, null), base);
-// saved but the answer was lost, then cancelled here: it stays cancelled
-const sentAll = { print: M.hash(M.fingerprint(l2)) };
-m = M.merge3(base, l2, M.trustedBase({ rev: 9, doc: base }, { rev: 10, doc: l2 }, sentAll));
+// saved but the answer was lost, then cancelled here: it stays cancelled, whatever else was saved since
+const log = [{ id: 'p1', changes: M.changes(base, l2) }];
+const moved = clone(l2); moved.items.push({ id: 'c', text: '别处写的', done: false });
+m = M.merge3(base, moved, M.trustedBase({ rev: 9, doc: base }, { rev: 11, doc: moved }, log, ['p1']));
+assert.deepStrictEqual([m.daily.checks, m.items.length], [{}, 2]);
+// it arrived and was cancelled on another device: gone here too
+m = M.merge3(l2, base, M.trustedBase({ rev: 9, doc: base }, { rev: 11, doc: base }, log, ['p1']));
 assert.deepStrictEqual(m.daily.checks, {});
-// the same for a check-in sent while leaving the app
-const sentOne = { checks: { ['2026-12-14\th-kor']: JSON.stringify({ at: 1 }) } };
-m = M.merge3(base, l2, M.trustedBase({ rev: 9, doc: base }, { rev: 10, doc: l2 }, sentOne));
-assert.deepStrictEqual(m.daily.checks, {});
-// ... but one another device made is kept
-assert.ok(M.merge3(base, l2, M.trustedBase({ rev: 9, doc: base }, { rev: 10, doc: l2 }, null)).daily.checks['2026-12-14']);
+// it never arrived: still to be sent
+m = M.merge3(l2, base, M.trustedBase({ rev: 9, doc: base }, { rev: 11, doc: base }, log, []));
+assert.ok(m.daily.checks['2026-12-14']);
 
 // a save whose answer was lost: merging the same change again changes nothing
 m = M.merge3(l2, l2, base);

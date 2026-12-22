@@ -125,35 +125,37 @@
     return Object.keys(m).sort().map(k => k + '=' + m[k]).join('\n');
   }
 
-  /* Which base a sync may trust. sent: what this device sent without hearing back,
-     { print, checks: { 'day<TAB>habit': JSON or null } }. If the server shows exactly that, the
-     server has it, so a later cancel here is a cancel and not something new over there.
+  /* Which base a sync may trust. log: what this device sent and never heard back about,
+     [{ id, changes: { record key: JSON, null for a removal } }]; got: the ids the server says it
+     received. Those changes did become the agreed version, so what the server shows differently
+     now was changed elsewhere, and what differs here was changed here.
      A server that is empty or older than the base was replaced or restored: then nothing counts
      as deleted and both sides are kept. */
-  function trustedBase(base, remote, sent) {
-    if (sent && sent.print && sent.print === hash(fingerprint(remote.doc))) return remote.doc;
+  function trustedBase(base, remote, log, got) {
     if (!base || remote.rev < base.rev || !Object.keys(flatten(remote.doc)).length) return null;
-    const known = Object.keys((sent && sent.checks) || {});
+    const known = (log || []).filter(e => got && got.indexOf(e.id) >= 0);
     if (!known.length) return base.doc;
-    const B = flatten(base.doc), R = flatten(sorted(remote.doc));
-    known.forEach(k => {
-      const key = 'checks' + SEP + k, v = sent.checks[k];
-      if (v === null) { if (R[key] === undefined) delete B[key]; }
-      else if (R[key] === JSON.stringify(sorted(JSON.parse(v)))) B[key] = flatten(remote.doc)[key];
-    });
+    const B = flatten(base.doc);
+    known.forEach(e => Object.keys(e.changes).forEach(k => {
+      if (e.changes[k] === null) delete B[k];
+      else B[k] = e.changes[k];
+    }));
     return unflatten(B);
   }
-  function hash(text) {
-    let a = 0xdeadbeef, b = 0x41c6ce57;
-    for (let i = 0; i < text.length; i++) {
-      const c = text.charCodeAt(i);
-      a = Math.imul(a ^ c, 2654435761);
-      b = Math.imul(b ^ c, 1597334677);
-    }
-    return (a >>> 0).toString(36) + (b >>> 0).toString(36) + text.length.toString(36);
+  function sameRecord(a, b) {
+    if (a == null || b == null) return a == b;
+    return a === b || JSON.stringify(sorted(JSON.parse(a))) === JSON.stringify(sorted(JSON.parse(b)));
+  }
+  /* Every record in which next differs from prev. */
+  function changes(prev, next) {
+    const P = flatten(prev), N = flatten(next), out = {};
+    new Set(Object.keys(P).concat(Object.keys(N))).forEach(k => {
+      if (!sameRecord(P[k], N[k])) out[k] = N[k] === undefined ? null : N[k];
+    });
+    return out;
   }
 
-  const api = { flatten, unflatten, merge3, fingerprint, trustedBase, hash };
+  const api = { flatten, unflatten, merge3, fingerprint, trustedBase, changes, sameRecord };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
   root.EurekaMerge = api;
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -192,11 +194,21 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
   }
   S.wasIn = !!loadBase() && !loadBase().out;
   function loadSent() {
-    try { return JSON.parse(localStorage.getItem(SENT_KEY) || 'null') || {}; } catch (e) { return {}; }
+    try { const v = JSON.parse(localStorage.getItem(SENT_KEY) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; }
   }
-  function saveSent(v) {
-    try { localStorage.setItem(SENT_KEY, JSON.stringify(v)); } catch (e) { /* only protects against a lost answer */ }
+  function saveSent(log) {
+    try {
+      if (log.length) localStorage.setItem(SENT_KEY, JSON.stringify(log.slice(-40)));
+      else localStorage.removeItem(SENT_KEY);
+    } catch (e) { /* only protects against a lost answer */ }
   }
+  /* Written down before the request leaves; forgotten once its fate is known. */
+  function noteSent(changes) {
+    const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    saveSent(loadSent().concat([{ id, changes }]));
+    return id;
+  }
+  function forgetSent(ids) { saveSent(loadSent().filter(e => ids.indexOf(e.id) < 0)); }
 
   function collect() { return { items, st, forest, daily: window.Daily.get() }; }
   function apply(doc) {
@@ -219,27 +231,34 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
       for (let attempt = 0; attempt < 4; attempt++) {
         window.Daily.reloadIfChanged();
         const base = loadBase();
-        const got = await call('GET', '/api/state' + (base ? '?have=' + base.rev : ''));
+        const log = loadSent();
+        const got = await call('GET', '/api/state' + (base ? '?have=' + base.rev + (log.length ? '&sent=' + log.map(e => e.id).join(',') : '') : ''));
         if (got.status === 401) { S.loggedIn = false; return; }
         if (got.status !== 200) throw new Error('读取失败 ' + got.status);
+        if (loadSent().some(e => !log.some(x => x.id === e.id))) continue;   // sent since this was asked: ask again
         const remote = got.data.same && base ? { rev: base.rev, doc: base.doc } : got.data;
         if (typeof remote.rev !== 'number' || !remote.doc || typeof remote.doc !== 'object') throw new Error('回答不完整');
-        const merged = M.merge3(collect(), remote.doc, M.trustedBase(base, remote, loadSent()));
+        const merged = M.merge3(collect(), remote.doc, M.trustedBase(base, remote, log, got.data.got));
         merged.daily = window.Daily.fix(merged.daily);
         const fm = M.fingerprint(merged);
         // The page gets its own copy: what is tapped while the upload runs is not part of it.
         if (fm !== M.fingerprint(collect())) apply(JSON.parse(JSON.stringify(merged)));
+        // This device now holds everything the server had, whether or not the upload below succeeds.
+        if (!got.data.same) saveBase(remote.rev, remote.doc);
+        forgetSent(log.map(e => e.id));   // each one is now either part of the base or known to be lost
         if (fm !== M.fingerprint(remote.doc)) {
-          saveSent(Object.assign(loadSent(), { print: M.hash(fm) }));
-          const put = await call('PUT', '/api/state', { baseRev: remote.rev, doc: merged });
+          const id = noteSent(M.changes(remote.doc, merged));
+          const put = await call('PUT', '/api/state', { baseRev: remote.rev, doc: merged, id });
+          if (put.status !== 200) forgetSent([id]);   // refused, so certainly not saved
           if (put.status === 409) continue;
           if (put.status === 401) { S.loggedIn = false; return; }
           if (put.status !== 200) throw new Error('保存失败 ' + put.status);
           if (typeof put.data.rev !== 'number') throw new Error('回答不完整');
           remote.rev = put.data.rev;
+          saveBase(remote.rev, merged);
+          forgetSent([id]);
         }
-        if (!got.data.same || base.rev !== remote.rev || base.out) saveBase(remote.rev, merged);
-        localStorage.removeItem(SENT_KEY);
+        if (base && base.out) saveBase(remote.rev, merged);
         S.last = Date.now();
         S.error = '';
         S.wasIn = true;
@@ -276,21 +295,26 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     if (S.loggedIn === false) return;
     const base = loadBase();
     if (!base || base.out) return;
-    const sent = loadSent();
-    const told = Object.assign({}, sent.checks);
     const day = today();
     const now = (window.Daily.get().checks || {})[day] || {};
     const old = ((base.doc.daily || {}).checks || {})[day] || {};
+    const log = loadSent();
     const checks = {};
-    const before = Object.keys(told).filter(k => k.startsWith(day + '\t')).map(k => k.slice(day.length + 1));
-    new Set(Object.keys(now).concat(Object.keys(old), before)).forEach(h => {
-      const k = day + '\t' + h, is = now[h] ? JSON.stringify(now[h]) : null;
-      if (is === (old[h] ? JSON.stringify(old[h]) : null) && (!(k in told) || told[k] === is)) return;
-      checks[h] = now[h] || null;
-      told[k] = is;
+    const key = h => 'checks\t' + day + '\t' + h;
+    const told = log.flatMap(e => Object.keys(e.changes)).filter(k => k.startsWith(key(''))).map(k => k.slice(key('').length));
+    new Set(Object.keys(now).concat(Object.keys(old), told)).forEach(h => {
+      const text = v => (v ? JSON.stringify(v) : null);
+      const is = text(now[h]);
+      const tries = log.filter(e => key(h) in e.changes);
+      const last = tries[tries.length - 1];
+      const again = [];
+      for (let i = tries.length - 1; i >= 0 && M.sameRecord(tries[i].changes[key(h)], is); i--) again.push(tries[i].id);
+      if (M.sameRecord(is, text(old[h])) && (!last || again.length)) return;
+      /* was: what the server may have from this device; anything else there is someone else's and
+         waits for the full sync. unless: earlier requests with the same news, in case one arrived. */
+      checks[h] = { id: noteSent({ [key(h)]: is }), rec: now[h] || null, was: [text(old[h])].concat(tries.map(e => e.changes[key(h)])).filter(Boolean).map(v => JSON.parse(v)), unless: again };
     });
     if (!Object.keys(checks).length) return;
-    saveSent(Object.assign(sent, { checks: told }));
     fetch('/api/checks', {
       method: 'POST', credentials: 'same-origin', keepalive: true,
       headers: { 'X-Eureka': '1', 'Content-Type': 'application/json' },
