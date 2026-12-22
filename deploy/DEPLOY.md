@@ -99,9 +99,9 @@ systemctl status eureka --no-pager
 - [ ] `https://echo.lucasai.cn` 还能正常打开（确认没碰坏 Echo）
 - [ ] 机位和 sing-box 照常（`systemctl is-active sing-box` 等）
 - [ ] iPhone Safari 打开 eureka.lucasai.cn → 分享 → 添加到主屏幕
-- [ ] 从主屏幕打开 → 进步页最下面「同步」→ 输入密码登录
-- [ ] 打开「到点提醒」，允许通知，收到一条测试提醒
-- [ ] 旧 eureka 的备份：进步页「备份」→ 导入
+- [ ] 从主屏幕打开 → 进度页右上角的设置 → 输入密码登录
+- [ ] 设置里点「打开提醒」，允许通知，收到一条测试提醒
+- [ ] 旧 eureka 的备份：设置 →「恢复备份」
 
 ## 以后更新
 
@@ -109,7 +109,7 @@ systemctl status eureka --no-pager
 cd /opt/eureka && git pull && .venv/bin/pip install -r server/requirements.txt && systemctl restart eureka
 ```
 
-数据在 `/opt/eureka/data/eureka.sqlite3`，偶尔拷一份出来就算备份。
+数据在 `/opt/eureka/data/`，备份或搬家时整个文件夹一起拷：里面除了记录，还有发提醒用的密钥。
 
 ## 出问题时
 

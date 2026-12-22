@@ -240,7 +240,7 @@ textarea { resize: none; }
 .gate-strip b { color: var(--ink); font: 800 26px/1.2 var(--round); }
 
 /* one day = one square, cut into a block per habit */
-.quilt { cursor: pointer; }
+.quilt { cursor: pointer; overflow: visible; }
 .quilt text { fill: var(--mute); font-size: 11px; font-weight: 700; }
 .q-empty { fill: var(--fill); }
 .q-future { fill: none; stroke: var(--fill); stroke-width: 1.5; }
@@ -267,7 +267,7 @@ textarea { resize: none; }
 .isle-tree img { display: block; width: 100%; height: auto; }
 .isle-tree.flip img { transform: scaleX(-1); }
 .isle-tree:focus-visible { outline-offset: 0; border-radius: 12px; }
-.isle-empty { position: absolute; left: 0; right: 0; top: 14%; padding: 0 24px; font-weight: 700; text-align: center; }
+.isle-empty { position: absolute; left: 0; right: 0; top: 54%; padding: 0 60px; color: var(--on-color); font-weight: 700; text-align: center; }
 .week-table { display: grid; grid-template-columns: minmax(0, 1fr) repeat(7, 32px); align-items: center; gap: 2px; margin-top: 14px; }
 .wt-name { overflow: hidden; font-size: 14px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
 .wt-day { color: var(--mute); font-size: 13px; font-weight: 700; text-align: center; }
@@ -365,8 +365,8 @@ textarea { resize: none; }
 .album-slot img { width: 68px; height: auto; margin: 0 auto; display: block; }
 .album-slot b { display: block; margin-top: 4px; font-size: 14px; line-height: 1.3; }
 .album-slot.locked { border-style: dashed; border-color: var(--field-edge); background: none; color: var(--faint); }
-.album-slot.locked img { filter: brightness(0); opacity: .16; }
-@media (prefers-color-scheme: dark) { .album-slot.locked img { filter: brightness(0) invert(1); } }
+.locked img, img.locked { filter: brightness(0); opacity: .16; }
+@media (prefers-color-scheme: dark) { .locked img, img.locked { filter: brightness(0) invert(1); } }
 .album-slot .meta { font-size: 13px; }
 
 /* ---------- tab bar ---------- */
@@ -490,6 +490,7 @@ textarea { resize: none; }
 .sheet-art + .sheet-title, .sheet-art ~ .sheet-note { text-align: center; }
 .day-head { display: flex; align-items: center; justify-content: space-between; margin: 0 -8px 10px; }
 .day-head .sheet-title { text-align: center; }
+.day-head .step-btn { margin: 0; }
 .day-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 64px; margin-bottom: 10px; padding: 6px 12px; border: 2px solid var(--field-edge); border-radius: 18px; text-align: left; }
 .day-row > svg { width: 42px; height: 42px; flex: none; }
 .day-row > span { flex: 1; min-width: 0; }

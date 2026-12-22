@@ -483,8 +483,9 @@
     const recent = [];
     forest.planted.slice().sort((a, b) => b.at - a.at).forEach(p => { if (recent.length < 6 && !recent.includes(p.treeId)) recent.push(p.treeId); });
     $('codexFrac').textContent = new Set(forest.planted.map(p => p.treeId)).size + '/' + TREES.length;
-    $('openCodex').hidden = !recent.length;
-    $('openCodex').replaceChildren(...recent.filter(treeById).map(id => Stickers.treeImg(treeById(id))));
+    const strip = recent.filter(treeById).map(id => Stickers.treeImg(treeById(id)));
+    TREES.filter(x => !recent.includes(x.id)).slice(0, 6 - strip.length).forEach(x => strip.push(Stickers.treeImg(x, 'locked')));
+    $('openCodex').replaceChildren(...strip);
     renderEvidence();
   }
   /* The day a tree belongs to: its check-in's day, otherwise the day it was planted. */
