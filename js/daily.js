@@ -1,20 +1,21 @@
 'use strict';
 
-/* Daily rituals, the gate page, progress paths, journal and plans.
-   Loaded after app.js and uses its helpers (store, el, toast, openSheet, award, rollTree ...).
+/* Habits, check-ins, the week island, the journal, plans, settings and the phone gate.
+   Loaded after app.js and uses its helpers (store, el, toast, openSheet, plant, today ...).
    Storage: eureka-daily-v1 = {
-     habits: [{ id, name, min, ifThen, time:'HH:MM', unit, link, order, remind, updatedAt }],
-     checks: { 'YYYY-MM-DD': { habitId: { at, qty, note, hard } } },
+     habits: [{ id, name, min, ifThen, time:'HH:MM', unit, link, order, remind, color?, archived?, updatedAt }],
+     checks: { 'YYYY-MM-DD': { habitId: { at, qty, note, hard } } },   (days turn at 04:00, see today())
      gates:  [{ id, app, at, choice: null|'do'|'close'|'pass', habitId? }],
      journal:{ 'YYYY-MM-DD': { win, mood, text, at } },
-     plans:  [{ id, text, date, done, at }],
+     plans:  [{ id, text, date, done, at, doneAt?, u? }],
      vision: { text, at },
-     settings: { pushOn, seeded }
+     settings: { pushOn, seeded, weekSeen?, evi? }
    } */
 (function () {
   const DAILY_KEY = 'eureka-daily-v1';
   const HABIT_GOAL = 66;
-  const RITUAL_PTS = 5;
+  const MILESTONES = [HABIT_GOAL, 100, 200, 365, 500, 1000, 2000, 5000];
+  const MAX_HABITS = 9;
   const EVIDENCE = [
     ['伦敦出租车司机', '要记住全城两万多条街的出租车司机，海马体后部比普通人更大，开车年数越久差别越明显。', 'Maguire 等，PNAS 2000'],
     ['弦乐手的左手', '小提琴、大提琴手管左手手指的大脑区域比不拉琴的人更大，越早开始练越明显。', 'Elbert 等，Science 1995'],
@@ -23,827 +24,960 @@
     ['可以选择不打开', '在打开社交 App 前停一下、并且可以选择不打开，6 周后打开次数少了一半多。', 'Grüning 等，PNAS 2023']
   ];
   const MOODS = ['很好', '不错', '一般', '有点累', '难'];
+  const WEEKDAYS = '一二三四五六日';
 
-  let D = loadRaw(DAILY_KEY);
+  let D;
   let gateId = null;
+  let weekAt = '';        // Monday of the week shown on the progress page
+  let pastShown = 7;
+  let slapped = '';       // the sticker that was just earned, animated once
+  let drawnDay = '';
 
   /* ---------- data ---------- */
+  /* updatedAt 0 marks "never touched here": on a new device the server's version then always wins. */
   function defaults() {
-    const now = Date.now();
     return [
       { id: 'h-aes', name: '审美课程', min: '学 10 分钟', ifThen: '如果到了下午，我就学 10 分钟审美课', time: '15:00', unit: '分钟', link: '', order: 1 },
       { id: 'h-echo', name: '英语', min: '打开 Echo 开口说 1 分钟', ifThen: '如果吃完晚饭，我就打开 Echo 练英语', time: '19:00', unit: '分钟', link: 'https://echo.lucasai.cn', order: 2 },
       { id: 'h-kor', name: '多邻国韩语', min: '1 课', ifThen: '如果到了晚上 10 点，我就做 1 课多邻国', time: '22:00', unit: '课', link: 'duolingo://', order: 3 },
       { id: 'h-med', name: '冥想', min: '2 分钟', ifThen: '如果准备睡觉，我就先冥想 2 分钟', time: '23:00', unit: '分钟', link: '', order: 4 }
-    ].map(h => Object.assign(h, { remind: true, updatedAt: now }));
+    ].map(h => Object.assign(h, { remind: true, updatedAt: 0 }));
   }
-  function ensure() {
-    if (!D || typeof D !== 'object' || Array.isArray(D)) D = {};
-    if (!Array.isArray(D.habits)) D.habits = [];
-    if (!D.checks || typeof D.checks !== 'object') D.checks = {};
-    if (!Array.isArray(D.gates)) D.gates = [];
-    if (!D.journal || typeof D.journal !== 'object') D.journal = {};
-    if (!Array.isArray(D.plans)) D.plans = [];
-    if (!D.vision || typeof D.vision !== 'object') D.vision = { text: '', at: 0 };
-    if (!D.settings || typeof D.settings !== 'object') D.settings = { pushOn: true };
-    if (!D.settings.seeded && !D.habits.length) {
-      D.habits = defaults();
-      D.settings.seeded = true;
+  function fix(v) {
+    const d = isObj(v) ? v : {};
+    ['habits', 'gates', 'plans'].forEach(k => { d[k] = Array.isArray(d[k]) ? d[k].filter(isObj) : []; });
+    ['checks', 'journal'].forEach(k => { if (!isObj(d[k])) d[k] = {}; });
+    if (!isObj(d.vision)) d.vision = { text: '', at: 0 };
+    if (!isObj(d.settings)) d.settings = { pushOn: true };
+    if (!d.settings.seeded && !d.habits.length) {
+      d.habits = defaults();
+      d.settings.seeded = true;
     }
-    D.habits.sort((a, b) => (a.order || 0) - (b.order || 0));
+    upgradeHabits(d);
+    d.habits.sort((a, b) => (a.order || 0) - (b.order || 0));
+    return d;
   }
-  function saveD() { store(DAILY_KEY, D); }
-  /* Devices seeded with the first habit list (speaking 15:00, Echo 19:00): the two English habits
-     become one, kept on the Echo record, and the aesthetics course takes the afternoon. Past
-     speaking check-ins stay in the data under the archived habit. */
-  function upgradeHabits() {
-    const talk = D.habits.find(h => h.id === 'h-talk');
-    const echo = D.habits.find(h => h.id === 'h-echo');
-    if (!talk || talk.archived || talk.name !== '开口说英语' || !echo || D.habits.some(h => h.id === 'h-aes')) return false;
+  /* The first habit list had two English habits: they become one, kept on the Echo record, and the
+     aesthetics course takes the afternoon. Past check-ins stay under the archived habit. */
+  function upgradeHabits(d) {
+    const talk = d.habits.find(h => h.id === 'h-talk');
+    const echo = d.habits.find(h => h.id === 'h-echo');
+    if (!talk || talk.archived || talk.name !== '开口说英语' || !echo) return;
     const now = Date.now();
     const next = defaults();
     Object.assign(talk, { archived: true, updatedAt: now });
     Object.assign(echo, next.find(h => h.id === 'h-echo'), { remind: echo.remind, updatedAt: now });
-    D.habits.push(next.find(h => h.id === 'h-aes'));
-    D.habits.forEach(h => {
+    if (!d.habits.some(h => h.id === 'h-aes')) d.habits.push(next.find(h => h.id === 'h-aes'));
+    d.habits.forEach(h => {
       const o = { 'h-aes': 1, 'h-echo': 2, 'h-kor': 3, 'h-med': 4 }[h.id];
-      if (o && h.order !== o) { h.order = o; h.updatedAt = now; }
+      if (o && h.order !== o) Object.assign(h, { order: o, updatedAt: now });
     });
-    D.habits.sort((a, b) => (a.order || 0) - (b.order || 0));
-    return true;
   }
-  ensure();
-  if (upgradeHabits()) saveD();
+  function load() { D = fix(loadRaw(DAILY_KEY)); }
+  function saveD() { store(DAILY_KEY, D); }
+  load();
 
-  function today() { return dk(Date.now()); }
-  function habits() { return D.habits.filter(h => h && !h.archived); }
-  function checkOf(day, hid) { return (D.checks[day] || {})[hid] || null; }
-  function doneToday(hid) { return !!checkOf(today(), hid); }
+  function habits() { return D.habits.filter(h => !h.archived); }
   function habitById(id) { return D.habits.find(h => h.id === id) || null; }
-  function addDays(key, n) {
-    const d = new Date(key + 'T12:00:00');
-    d.setDate(d.getDate() + n);
-    return dk(d);
+  function checkOf(day, hid) { return (D.checks[day] || {})[hid] || null; }
+  function countOn(day) { return habits().filter(h => checkOf(day, h.id)).length; }
+  function daysOf(hid) { return Object.keys(D.checks).filter(day => isObj(D.checks[day]) && D.checks[day][hid]); }
+  function weekDays(ws) { return [0, 1, 2, 3, 4, 5, 6].map(i => addDays(ws, i)); }
+  function firstDay() {
+    return Object.keys(D.checks).filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k) && Object.keys(D.checks[k] || {}).length).sort()[0] || today();
   }
-  function weekStart(key) {
-    const d = new Date(key + 'T12:00:00');
-    const back = (d.getDay() + 6) % 7;
-    d.setDate(d.getDate() - back);
-    return dk(d);
-  }
-  function daysOf(hid) {
-    return Object.keys(D.checks).filter(day => D.checks[day] && D.checks[day][hid]).sort();
-  }
-  function weekCount(hid, start) {
-    let n = 0;
-    for (let i = 0; i < 7; i++) if (checkOf(addDays(start, i), hid)) n++;
-    return n;
-  }
-  function totalQty(hid) {
-    return daysOf(hid).reduce((s, day) => s + (Number(D.checks[day][hid].qty) || 0), 0);
-  }
-  function hardFights(fromKey) {
-    let n = 0;
+  function gatesIn(from, to) { return D.gates.filter(g => { const k = dayOf(g.at); return k >= from && k <= to; }); }
+  function turned(g) { return g.filter(x => x.choice === 'do' || x.choice === 'close').length; }
+  function hardWins(from, to) {
+    let n = gatesIn(from, to).filter(g => g.choice === 'close').length;
     Object.keys(D.checks).forEach(day => {
-      if (fromKey && day < fromKey) return;
-      Object.values(D.checks[day] || {}).forEach(c => { if (c && c.hard) n++; });
-    });
-    D.gates.forEach(g => {
-      if (g.choice === 'close' && (!fromKey || dk(g.at) >= fromKey)) n++;
+      if (day >= from && day <= to) Object.values(D.checks[day] || {}).forEach(c => { if (c && c.hard) n++; });
     });
     return n;
   }
-  function gatesIn(fromKey, toKey) {
-    return D.gates.filter(g => { const k = dk(g.at); return k >= fromKey && k < toKey; });
+  /* Minutes into the day; a time before 04:00 belongs to the end of the day. */
+  function mins(t) {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(t || '');
+    if (!m) return 9999;
+    return (+m[1] < DAY_START ? 1440 : 0) + (+m[1]) * 60 + (+m[2]);
   }
-  function nowMinutes() { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); }
-  function mins(t) { const m = /^(\d{1,2}):(\d{2})$/.exec(t || ''); return m ? (+m[1]) * 60 + (+m[2]) : null; }
+  function amount(h, q) { return q ? (Math.round(q * 10) / 10 + ' ' + (h.unit || '')).trim() : ''; }
+  function paint(node, h) {
+    const k = Stickers.colorOf(h);
+    node.style.setProperty('--c', k.c);
+    node.style.setProperty('--soft', k.soft);
+  }
+  function art(h, cls) {
+    const s = el('span', cls);
+    s.innerHTML = Stickers.habitArt(h);
+    return s;
+  }
+  function treeOf(taskId) {
+    const p = treeFor(taskId);
+    return p ? treeById(p.treeId) : null;
+  }
 
   /* ---------- check-ins ---------- */
-  function plantFor(key, hard) {
-    ensureForest();
-    if (alreadyPlanted(key)) return null;
-    const bonus = forest.focusBonus > 0;
-    const tree = rollTree(hard || bonus);
-    if (!tree) return null;
-    if (bonus && !hard) forest.focusBonus = 0;
-    const planted = makePlant(key, tree);
-    forest.planted.push(planted);
-    saveForest();
-    scrollGrove = true;
-    groveDirty = true;
-    return { tree, planted, boosted: hard || bonus, label: hard ? '今天有点难' : bonus ? '四件做完加成' : '' };
+  /* When a check-in for an earlier day is filled in later, it is stamped with the habit's time. */
+  function stampFor(h, day) {
+    if (day === today()) return Date.now();
+    const m = mins(h.time);
+    return dayDate(day).getTime() + ((m === 9999 ? 720 : m) - 720) * 60000;
   }
-  function check(hid, opts) {
+  function check(hid, opts, day) {
     const h = habitById(hid);
-    if (!h) return;
-    opts = opts || {};
-    const day = today();
-    const was = checkOf(day, hid);
-    D.checks[day] = D.checks[day] || {};
-    const rec = Object.assign({ at: Date.now(), qty: 0, note: '', hard: false }, was || {}, opts);
-    D.checks[day][hid] = rec;
+    day = day || today();
+    if (!h || checkOf(day, hid)) return;
+    const rec = Object.assign({ at: stampFor(h, day), qty: 0, note: '', hard: false }, opts);
+    D.checks[day] = Object.assign({}, D.checks[day], { [hid]: rec });
     saveD();
-    if (!was) {
-      award(RITUAL_PTS, '又走了一次这条路', rec.at);
-      confetti();
-      const info = plantFor('h:' + day + ':' + hid, !!rec.hard);
-      const all = habits().every(x => doneToday(x.id));
-      if (all) {
-        grantFocusBonus();
-        setTimeout(() => toast('今天四件都做完了，下一棵树更容易稀有'), info ? 2600 : 600);
-      } else if (D.vision.text) {
-        setTimeout(() => toast('又为「' + shortVision() + '」投了一票'), info ? 2600 : 600);
-      }
-      queueReveal(info);
-    }
+    const key = 'h:' + day + ':' + hid;
+    const info = plant(key, rec.at, rec.hard);
+    slapped = key;
+    const isToday = day === today();
+    const all = isToday && countOn(day) === habits().length;
+    if (all) { grantBonus(); confetti(); }
+    vibrate(20);
     render();
+    slapped = '';
+    toast(all ? '全部完成，下一张更容易稀有'
+      : !isToday ? dateText(day) + '补上了'
+      : D.vision.text ? '又为「' + shortVision() + '」投了一票'
+      : info ? '得到「' + info.tree.name + '」贴纸' : '打卡了',
+    { tree: info && info.tree, undo: () => uncheck(hid, day, true) });
+    celebrate(info);
+    if (window.EurekaSync) window.EurekaSync.schedule(0);
   }
-  function uncheck(hid) {
-    const day = today();
-    const rec = checkOf(day, hid);
-    if (!rec) return;
+  function uncheck(hid, day, quiet) {
+    if (!checkOf(day, hid)) return;
     delete D.checks[day][hid];
     if (!Object.keys(D.checks[day]).length) delete D.checks[day];
     saveD();
-    unaward(RITUAL_PTS, rec.at);
+    unplant('h:' + day + ':' + hid);
     render();
-    toast('已取消今天的打卡');
+    if (!quiet) toast('取消了');
+    if (window.EurekaSync) window.EurekaSync.schedule(0);
   }
   function shortVision() {
     const t = (D.vision.text || '').split(/[\n，,。；;]/)[0].trim();
     return t.length > 14 ? t.slice(0, 14) + '…' : t;
   }
-
-  /* ---------- go: open the habit's app ---------- */
-  function go(h, fromGate) {
-    if (h.link) {
-      if (/^https?:\/\//.test(h.link) && !fromGate) window.open(h.link, '_blank', 'noopener');
-      else location.href = h.link;
-      setTimeout(() => toast('做完回来点一下格子'), 400);
-      return;
-    }
-    openDetail(h);
+  function go(h) {
+    if (/^https?:\/\//.test(h.link)) window.open(h.link, '_blank', 'noopener');
+    else location.href = h.link;
+    setTimeout(() => toast('做完回来点一下格子'), 400);
   }
 
-  /* ---------- sheets ---------- */
-  function openDetail(h) {
-    const day = today();
-    const rec = checkOf(day, h.id);
+  /* ---------- one habit on one day ---------- */
+  function field(panel, label, type, value) {
+    const row = el('label', 'field');
+    const inp = el('input', 'field-input');
+    inp.type = type;
+    inp.value = value || '';
+    row.append(el('span', null, label), inp);
+    panel.appendChild(row);
+    return inp;
+  }
+  function pressChip(label, on) {
+    const b = el('button', 'chip', label);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.addEventListener('click', () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'true' ? 'false' : 'true'));
+    return b;
+  }
+  function isPressed(b) { return b.getAttribute('aria-pressed') === 'true'; }
+  function openDetail(hid, day, back) {
+    const h = habitById(hid);
+    if (!h) return;
+    const rec = checkOf(day, hid);
+    const leave = () => { if (back) openDay(day); else closeSheet(); };
     openSheet(panel => {
       panel.appendChild(el('h3', 'sheet-title', h.name));
-      panel.appendChild(el('p', 'sheet-note', h.ifThen || ''));
-      const qtyRow = el('label', 'field');
-      qtyRow.appendChild(el('span', null, h.unit ? '今天做了多少（' + h.unit + '）' : '今天做了多少（可不填）'));
-      const qty = el('input', 'sheet-input field-input');
-      qty.type = 'number'; qty.inputMode = 'decimal'; qty.min = '0';
-      qty.value = rec && rec.qty ? rec.qty : '';
-      qtyRow.appendChild(qty);
-      panel.appendChild(qtyRow);
-      const note = el('textarea', 'sheet-input');
-      note.rows = 2;
-      note.placeholder = '一句话（可不填）';
-      note.value = rec ? rec.note || '' : '';
-      panel.appendChild(note);
-      const hard = el('button', 'chip' + (rec && rec.hard ? ' on' : ''), '今天有点难');
-      hard.setAttribute('aria-pressed', rec && rec.hard ? 'true' : 'false');
-      hard.addEventListener('click', () => {
-        const on = !hard.classList.contains('on');
-        hard.classList.toggle('on', on);
-        hard.setAttribute('aria-pressed', on ? 'true' : 'false');
-      });
-      panel.appendChild(el('p', 'sheet-note', '标了「有点难」的那次，种的树高一档，也算赢了一次硬仗。'));
+      if (h.ifThen) panel.appendChild(el('p', 'sheet-note', h.ifThen));
+      if (h.link && !rec) sheetButton(panel, '打开', 'btn soft block', () => { closeSheet(); go(h); });
+      const qty = field(panel, h.unit ? '做了多少（' + h.unit + '）' : '做了多少', 'number', rec && rec.qty);
+      qty.inputMode = 'decimal';
+      qty.min = '0';
+      const note = field(panel, '一句话', 'text', rec && rec.note);
+      const hard = pressChip('有点难', rec && rec.hard);
       panel.appendChild(hard);
-      const ok = el('button', 'btn primary block', rec ? '保存' : '打卡');
-      ok.addEventListener('click', () => {
-        const opts = { qty: Number(qty.value) || 0, note: note.value.trim(), hard: hard.classList.contains('on') };
-        closeSheet();
-        if (rec) {
-          Object.assign(D.checks[day][h.id], opts);
+      sheetButton(panel, rec ? '保存' : '打卡', 'btn primary block', () => {
+        const opts = { qty: Math.max(0, Number(qty.value) || 0), note: note.value.trim(), hard: isPressed(hard) };
+        const now = checkOf(day, hid);
+        leave();
+        if (now) {
+          Object.assign(now, opts);
           saveD();
           render();
+          if (back) openDay(day);
           toast('改好了');
-        } else check(h.id, opts);
+        } else check(hid, opts, day);
       });
-      panel.appendChild(ok);
-      if (h.link) {
-        const goBtn = el('button', 'btn soft block', '打开');
-        goBtn.addEventListener('click', () => { closeSheet(); setTimeout(() => go(h), 330); });
-        panel.appendChild(goBtn);
-      }
-      if (rec) {
-        const un = el('button', 'sheet-action danger', '取消今天的打卡');
-        un.addEventListener('click', () => { closeSheet(); uncheck(h.id); });
-        panel.appendChild(un);
-      }
-      const edit = el('button', 'sheet-action', '修改这个仪式');
-      edit.addEventListener('click', () => openEdit(h));
-      panel.appendChild(edit);
-    });
-  }
-  function openEdit(h) {
-    openSheet(panel => {
-      panel.appendChild(el('h3', 'sheet-title', '修改仪式'));
-      const fields = [
-        ['name', '名字', h.name, 'text'],
-        ['min', '最小版本（做到这个就算）', h.min, 'text'],
-        ['ifThen', '如果…就…', h.ifThen, 'text'],
-        ['time', '提醒时间（过了还没做才提醒）', h.time, 'time'],
-        ['unit', '记数单位（课、分钟，可不填）', h.unit, 'text'],
-        ['link', '打开的地址（可不填）', h.link, 'text']
-      ];
-      const inputs = {};
-      fields.forEach(([k, label, val, type]) => {
-        const row = el('label', 'field');
-        row.appendChild(el('span', null, label));
-        const inp = el('input', 'sheet-input field-input');
-        inp.type = type;
-        inp.value = val || '';
-        inputs[k] = inp;
-        row.appendChild(inp);
-        panel.appendChild(row);
-      });
-      const remind = el('button', 'chip' + (h.remind !== false ? ' on' : ''), '到点还没做时提醒我');
-      remind.addEventListener('click', () => remind.classList.toggle('on'));
-      panel.appendChild(remind);
-      const ok = el('button', 'btn primary block', '保存');
-      ok.addEventListener('click', () => {
-        const name = inputs.name.value.trim();
-        if (!name) { inputs.name.focus(); return; }
-        Object.assign(h, {
-          name,
-          min: inputs.min.value.trim(),
-          ifThen: inputs.ifThen.value.trim(),
-          time: /^\d{2}:\d{2}$/.test(inputs.time.value) ? inputs.time.value : '',
-          unit: inputs.unit.value.trim(),
-          link: inputs.link.value.trim(),
-          remind: remind.classList.contains('on'),
-          updatedAt: Date.now()
-        });
-        D.habits.sort((a, b) => (mins(a.time) ?? 9999) - (mins(b.time) ?? 9999));
-        D.habits.forEach((x, i) => { if (x.order !== i + 1) { x.order = i + 1; x.updatedAt = Date.now(); } });
-        saveD();
-        closeSheet();
-        render();
-        toast('改好了');
-      });
-      panel.appendChild(ok);
-      const cancel = el('button', 'btn soft block', '取消');
-      cancel.addEventListener('click', closeSheet);
-      panel.appendChild(cancel);
+      if (rec) sheetButton(panel, '取消这次打卡', 'sheet-action danger', () => { uncheck(hid, day); leave(); });
+      sheetButton(panel, '修改这件事', 'sheet-action', () => openEdit(hid));
     });
   }
 
-  /* ---------- today page ---------- */
-  /* Each habit has its own bright color, picked by its place in the list. c fills a done tile,
-     soft is the time chip on an undone tile, ci is dark text on both. */
-  const COLORS = [
-    { c: '#FFD84D', soft: '#FFF3C4', ci: '#1D1B33' },
-    { c: '#6CB8FF', soft: '#DDEEFF', ci: '#1D1B33' },
-    { c: '#4FE0A0', soft: '#D6F8E8', ci: '#1D1B33' },
-    { c: '#B9A2FF', soft: '#ECE5FF', ci: '#1D1B33' },
-    { c: '#FF8FB1', soft: '#FFE3EC', ci: '#1D1B33' },
-    { c: '#45D6CB', soft: '#D5F6F3', ci: '#1D1B33' }
-  ];
-  function colorOf(h) {
-    const i = habits().findIndex(x => x.id === h.id);
-    return COLORS[(i < 0 ? 0 : i) % COLORS.length];
-  }
-  function paint(node, h) {
-    const k = colorOf(h);
-    node.style.setProperty('--c', k.c);
-    node.style.setProperty('--soft', k.soft);
-    node.style.setProperty('--ci', k.ci);
-  }
-  const TICK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-  function bandDate() {
-    const d = new Date();
-    return (d.getMonth() + 1) + '月' + d.getDate() + '日 周' + '日一二三四五六'[d.getDay()];
-  }
-  function dayDiff(a, b) { return Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5); }
-  function firstDay() {
-    const keys = Object.keys(D.checks).filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k) && Object.keys(D.checks[k] || {}).length).sort();
-    return keys[0] || today();
-  }
-  function renderDays() {
+  /* ---------- one day ---------- */
+  function openDay(day) {
     const t = today();
-    const total = habits().length || 1;
-    const nth = dayDiff(firstDay(), t) + 1;
-    const start = nth <= HABIT_GOAL ? firstDay() : addDays(t, -(HABIT_GOAL - 1));
-    const box = $('days66');
+    let j = null;
+    openSheet(panel => {
+      const head = el('div', 'day-head');
+      const step = (n, label, d) => {
+        const b = el('button', 'step-btn');
+        b.setAttribute('aria-label', label);
+        b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + d + '" fill="none" stroke="currentColor" stroke-width="2.800" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        b.disabled = n > 0 && day >= t;
+        b.addEventListener('click', () => openDay(addDays(day, n)));
+        return b;
+      };
+      head.append(step(-1, '前一天', 'M15 5l-7 7 7 7'), el('h3', 'sheet-title', dayLabel(day)), step(1, '后一天', 'M9 5l7 7-7 7'));
+      panel.appendChild(head);
+      D.habits.filter(h => !h.archived || checkOf(day, h.id)).forEach(h => {
+        const rec = checkOf(day, h.id);
+        const b = el('button', 'day-row' + (rec ? ' done' : ''));
+        paint(b, h);
+        b.innerHTML = Stickers.habitArt(h);
+        const copy = el('span');
+        copy.appendChild(el('b', null, h.name));
+        const bits = rec ? [amount(h, rec.qty), rec.hard ? '有点难' : '', rec.note].filter(Boolean).join('，') : day === t ? '打卡' : '补上';
+        if (bits) copy.appendChild(el('small', null, bits));
+        b.appendChild(copy);
+        const tree = rec && treeOf('h:' + day + ':' + h.id);
+        if (tree) b.appendChild(Stickers.treeImg(tree));
+        b.addEventListener('click', () => {
+          if (checkOf(day, h.id)) { openDetail(h.id, day, true); return; }
+          check(h.id, null, day);
+          openDay(day);
+        });
+        panel.appendChild(b);
+      });
+      const box = el('div');
+      panel.appendChild(box);
+      j = journal(box, day);
+    }, () => { j.commit(); if (view !== 'home') render(); });
+  }
+
+  /* ---------- journal ---------- */
+  /* The one line, the mood and the longer text of one day. Typing is saved after a short pause and
+     always to the day it was written for, even if the page stays open past the end of that day. */
+  const journals = new Set();
+  function journal(box, day) {
+    const uid = 'j' + day + (box.id || 'sheet');
     box.replaceChildren();
-    let active = 0;
-    for (let i = 0; i < HABIT_GOAL; i++) {
-      const k = addDays(start, i);
-      const cell = el('i');
-      if (k <= t) {
-        const n = habits().filter(h => checkOf(k, h.id)).length;
-        if (n) { active++; cell.dataset.l = String(Math.min(3, Math.ceil(n / total * 3))); }
-      }
-      if (k === t) cell.className = 'today';
-      box.appendChild(cell);
-    }
-    box.setAttribute('aria-label', '66 天里有 ' + active + ' 天至少做了一件');
-    $('daysTitle').textContent = nth <= HABIT_GOAL ? '66 天' : '最近 66 天';
-    $('daysNote').textContent = (nth <= HABIT_GOAL ? '第 ' + nth + ' 天。' : '已经过了 66 天，现在看最近 66 天。') +
-      '颜色越深，那天做完的越多。漏掉的日子不清零。';
+    const rec = () => D.journal[day] || {};
+    const win = el('input', 'field-input');
+    win.type = 'text';
+    win.maxLength = 200;
+    win.placeholder = '比如：组会前没刷手机';
+    win.enterKeyHint = 'done';
+    win.setAttribute('aria-label', dayLabel(day) + '的小胜利');
+    const moods = el('div', 'moods');
+    moods.setAttribute('role', 'group');
+    moods.setAttribute('aria-label', '心情');
+    MOODS.forEach(m => {
+      const b = el('button');
+      b.dataset.mood = m;
+      b.innerHTML = Stickers.face(m);
+      b.appendChild(el('span', null, m));
+      moods.appendChild(b);
+    });
+    const text = el('textarea', 'sheet-input j-more');
+    text.rows = 3;
+    text.placeholder = '想多写一点就写在这里';
+    text.setAttribute('aria-label', '多写一点');
+    text.id = uid;
+    box.append(win, moods, text);
+    let timer = 0;
+    const put = patch => {
+      const next = Object.assign({}, rec(), patch, { at: Date.now() });
+      if (next.win || next.mood || next.text) D.journal[day] = next;
+      else delete D.journal[day];
+      saveD();
+    };
+    const api = {
+      day,
+      commit() {
+        clearTimeout(timer);
+        timer = 0;
+        if (!api.dirty) return;
+        api.dirty = false;
+        const v = { win: win.value.trim(), text: text.value.trim() };
+        if (v.win !== (rec().win || '') || v.text !== (rec().text || '')) put(v);
+      },
+      refresh() {
+        if (!box.isConnected) { journals.delete(api); return; }
+        if (!api.dirty) {
+          if (document.activeElement !== win) win.value = rec().win || '';
+          if (document.activeElement !== text) text.value = rec().text || '';
+        }
+        moods.classList.toggle('picked', !!rec().mood);
+        moods.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.mood === rec().mood ? 'true' : 'false'));
+        text.hidden = !(text.value || win.value || rec().mood || box.contains(document.activeElement));
+      },
+      dirty: false
+    };
+    const typed = () => {
+      api.dirty = true;
+      clearTimeout(timer);
+      timer = setTimeout(api.commit, 500);
+      api.refresh();
+    };
+    win.addEventListener('input', typed);
+    text.addEventListener('input', typed);
+    win.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) win.blur(); });
+    box.addEventListener('focusin', () => api.refresh());
+    box.addEventListener('focusout', () => { api.commit(); setTimeout(() => api.refresh(), 200); });
+    moods.addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      api.commit();
+      put({ mood: rec().mood === b.dataset.mood ? '' : b.dataset.mood });
+      api.refresh();
+    });
+    journals.add(api);
+    api.refresh();
+    return api;
   }
-  function renderTodayGate() {
-    const t = today();
-    const g = gatesIn(t, addDays(t, 1));
-    $('todayGate').hidden = !g.length;
-    $('todayGateWant').textContent = String(g.length);
-    $('todayGateN').textContent = String(g.filter(x => x.choice === 'do' || x.choice === 'close').length);
+  function commitJournals() { journals.forEach(j => j.commit()); }
+
+  /* ---------- today page ---------- */
+  const TILE_GO = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 16 17 7M9.500 7H17v7.500" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  let todayJournal = null;
+  function tile(h, day) {
+    const rec = checkOf(day, h.id);
+    const key = 'h:' + day + ':' + h.id;
+    const li = el('li', 'tile' + (rec ? ' done' : ''));
+    li.dataset.hid = h.id;
+    paint(li, h);
+    const main = el('button', 'tile-main');
+    main.dataset.act = 'toggle';
+    const n = daysOf(h.id).length;
+    const sub = rec ? ['第 ' + n + ' 次', amount(h, rec.qty)].filter(Boolean).join('，') : h.min || '';
+    main.setAttribute('aria-label', rec ? h.name + '，已完成，' + sub : '打卡：' + h.name + (h.time ? '，' + h.time : ''));
+    main.append(el('span', 'tile-t', h.time || '今天'), art(h, 'tile-art'), el('span', 'tile-n', h.name));
+    if (sub) main.appendChild(el('span', 'tile-s', sub));
+    li.appendChild(main);
+    const tree = rec && treeOf(key);
+    if (tree) {
+      const img = Stickers.treeImg(tree, 'tile-tree' + (slapped === key ? ' slap' : ''));
+      img.style.setProperty('--tilt', (h.id.length % 2 ? 7 : -5) + 'deg');
+      li.appendChild(img);
+    }
+    if (h.link && !rec) {
+      const b = el('button', 'tile-go');
+      b.dataset.act = 'go';
+      b.setAttribute('aria-label', '打开' + h.name);
+      b.innerHTML = TILE_GO;
+      li.appendChild(b);
+    }
+    li.appendChild(iconButton('more', h.name + '的详情', 'tile-more'));
+    return li;
   }
   function renderToday() {
+    const t = today();
     const list = habits();
-    const done = list.filter(h => doneToday(h.id)).length;
+    const done = countOn(t);
+    $('bandDate').textContent = dateText(t) + ' 周' + '日一二三四五六'[dayDate(t).getDay()];
     $('ritCount').textContent = String(done);
     $('ritTotal').textContent = '/' + list.length;
-    $('ritLabel').textContent = done === list.length && list.length ? '今天全部完成' : '今天完成的习惯';
-    $('bandDate').textContent = bandDate();
-    const now = nowMinutes();
-    const late = now >= 22 * 60;
-    $('ritNote').textContent = done === list.length && list.length
-      ? '今天的几条路都走过了。'
-      : late ? '太晚了就只做最小版本，也算今天走了这条路。' : '时间只是提醒点，今天任何时候做完都算。';
+    $('ritLabel').textContent = list.length && done === list.length ? '今天全部完成' : '今天完成';
+    const nth = dayDiff(firstDay(), t) + 1;
+    $('pill').textContent = '第 ' + nth + ' 天';
+    $('ritNote').hidden = new Date().getHours() >= DAY_START;
+    $('ritNote').textContent = '凌晨 ' + DAY_START + ' 点前做的，都算在 ' + dateText(t) + '。';
+
     const ul = $('ritList');
-    ul.replaceChildren();
-    list.forEach(h => {
-      const rec = checkOf(today(), h.id);
-      const li = el('li', 'tile' + (rec ? ' done' : ''));
-      li.dataset.hid = h.id;
-      paint(li, h);
-      const n = daysOf(h.id).length;
-      const main = el('button', 'tile-main');
-      main.type = 'button';
-      main.dataset.act = 'toggle';
-      main.setAttribute('aria-label', rec ? h.name + '，今天已完成，查看' : '打卡：' + h.name);
-      main.appendChild(el('span', 'tile-t', h.time || '今天'));
-      main.appendChild(el('span', 'tile-n', (h.name || '').replace(/\s*·\s*/g, ' ')));
-      let sub;
-      if (rec) sub = '第 ' + n + ' 次' + (rec.hard ? '，有点难' : rec.qty ? ('，' + rec.qty + ' ' + (h.unit || '')).trim() : '');
-      else sub = '最小：' + (h.min || '做一点');
-      main.appendChild(el('span', 'tile-s', sub));
-      const tick = el('span', 'tile-tick');
-      tick.innerHTML = TICK;
-      main.appendChild(tick);
-      li.appendChild(main);
-      const more = el('button', 'tile-more');
-      more.type = 'button';
-      more.dataset.act = 'detail';
-      more.setAttribute('aria-label', h.name + '的详情');
-      more.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="18" cy="12" r="1.8"/></svg>';
-      li.appendChild(more);
-      ul.appendChild(li);
-    });
-    renderTodayGate();
-    renderDays();
-    renderUpcoming();
-    renderWeekBanner();
-  }
-  function renderUpcoming() {
-    const t = today();
+    const at = document.activeElement && ul.contains(document.activeElement)
+      ? [document.activeElement.closest('li').dataset.hid, document.activeElement.dataset.act] : null;
+    ul.dataset.day = t;
+    ul.replaceChildren(...list.map(h => tile(h, t)));
+    if (at) {
+      const li = Array.from(ul.children).find(x => x.dataset.hid === at[0]);
+      const b = li && (li.querySelector('[data-act="' + at[1] + '"]') || li.querySelector('.tile-main'));
+      if (b) b.focus({ preventScroll: true });
+    }
+
+    if (!todayJournal || todayJournal.day !== t) {
+      if (todayJournal) todayJournal.commit();
+      journals.delete(todayJournal);
+      todayJournal = journal($('todayJournal'), t);
+    } else todayJournal.refresh();
+
+    const g = gatesIn(t, t);
+    $('todayGate').hidden = !g.length;
+    $('todayGateWant').textContent = String(g.length);
+    $('todayGateN').textContent = String(turned(g));
+
+    renderDays(t, nth);
     const end = addDays(t, 7);
-    const soon = D.plans.filter(p => !p.done && p.date && p.date >= t && p.date <= end).sort((a, b) => a.date < b.date ? -1 : 1);
-    const box = $('upcoming');
-    box.hidden = !soon.length;
-    const ul = $('upList');
-    ul.replaceChildren();
-    soon.slice(0, 5).forEach(p => {
-      const li = el('li', 'up-row');
-      li.appendChild(el('span', 'up-date', dayLabel(p.date)));
-      li.appendChild(el('span', 'up-text', p.text));
-      ul.appendChild(li);
-    });
+    const soon = D.plans.filter(p => !p.done && p.date >= t && p.date <= end).sort((a, b) => a.date < b.date ? -1 : 1);
+    $('upcoming').hidden = !soon.length;
+    $('upList').replaceChildren(...soon.map(p => rowItem(p.date, p.text)));
+    $('weekBanner').hidden = dayDate(t).getDay() !== 1 || D.settings.weekSeen === t || firstDay() >= t;
   }
-  function renderWeekBanner() {
-    const t = today();
-    const isMonday = new Date(t + 'T12:00:00').getDay() === 1;
-    const seen = D.settings.weekSeen === weekStart(t);
-    $('weekBanner').hidden = !isMonday || seen;
+  function rowItem(day, text, mood, onTap, label) {
+    const li = el('li');
+    const box = onTap ? el('button') : li;
+    box.append(el('span', 'row-day', label || dayLabel(day)), el('span', 'row-text', text));
+    if (mood) {
+      const f = el('span', 'row-face');
+      f.innerHTML = Stickers.face(mood);
+      box.appendChild(f);
+    }
+    if (onTap) { box.addEventListener('click', onTap); li.appendChild(box); }
+    return li;
   }
-  function dayLabel(key) {
-    const t = today();
-    if (key === t) return '今天';
-    if (key === addDays(t, 1)) return '明天';
-    const d = new Date(key + 'T12:00:00');
-    return (d.getMonth() + 1) + '月' + d.getDate() + '日 周' + '日一二三四五六'[d.getDay()];
+  function dayCell(day, t) {
+    return { key: day, done: habits().map(h => !!checkOf(day, h.id)), today: day === t, future: day > t };
+  }
+  function putQuilt(box, opts, label) {
+    const q = Stickers.quilt(Object.assign({ habits: habits() }, opts));
+    q.svg.setAttribute('aria-label', label);
+    q.svg.addEventListener('click', e => { const c = q.at(e); if (c && !c.future) openDay(c.key); });
+    box.replaceChildren(q.svg);
+  }
+  function renderDays(t, nth) {
+    const start = nth <= HABIT_GOAL ? firstDay() : addDays(t, 1 - HABIT_GOAL);
+    const cells = [];
+    for (let i = 0; i < HABIT_GOAL; i++) cells.push(dayCell(addDays(start, i), t));
+    const active = cells.filter(c => c.done.some(Boolean)).length;
+    $('daysTitle').textContent = nth <= HABIT_GOAL ? '66 天' : '最近 66 天';
+    $('daysNote').textContent = active ? active + ' 天做过' : '';
+    putQuilt($('days66'), { cells, cols: 11, size: 26, gap: 5 }, '66 天里有 ' + active + ' 天做过至少一件');
   }
 
   /* ---------- progress page ---------- */
   function renderProgress() {
     const t = today();
     const ws = weekStart(t);
-    // vision
+    if (!weekAt || weekAt > ws) weekAt = ws;
     const vt = (D.vision.text || '').trim();
-    $('visionText').textContent = vt || '写下你想成为的人，比如：能用韩语聊天、英语口语流利的我。';
-    $('visionText').classList.toggle('placeholder', !vt);
-    let votes = 0;
-    for (let i = 0; i < 7; i++) votes += Object.keys(D.checks[addDays(ws, i)] || {}).length;
-    $('visionVotes').textContent = vt ? '这周为这个人投了 ' + votes + ' 票，每次打卡算一票。' : '';
-    // paths
-    const ul = $('pathList');
-    ul.replaceChildren();
-    habits().forEach(h => {
-      const n = daysOf(h.id).length;
+    $('visionText').textContent = vt || '写下你想成为的人';
+    const votes = weekDays(ws).reduce((n, d) => n + Object.keys(D.checks[d] || {}).length, 0);
+    $('visionVotes').textContent = vt ? '这周投了 ' + votes + ' 票，每次打卡算一票' : '比如：能用韩语聊天、英语口语流利的我';
+    renderWeek(t);
+    renderYear(t);
+
+    $('pathList').replaceChildren(...D.habits.filter(h => !h.archived || daysOf(h.id).length).map(h => {
+      const days = daysOf(h.id);
+      const n = days.length;
+      const goal = MILESTONES.find(m => n < m) || n;
       const li = el('li', 'path');
       paint(li, h);
       const top = el('div', 'path-top');
-      top.appendChild(el('b', null, h.name));
-      top.appendChild(el('span', 'path-n', '这条路走了 ' + n + ' 次'));
-      li.appendChild(top);
+      const count = el('span', null, String(n));
+      count.appendChild(el('small', null, ' / ' + goal + ' 次'));
+      top.append(el('b', null, h.name), count);
       const bar = el('div', 'path-bar');
       const fill = el('i');
-      fill.style.width = Math.min(100, n / HABIT_GOAL * 100) + '%';
+      fill.style.width = Math.min(100, n / goal * 100) + '%';
       bar.appendChild(fill);
-      li.appendChild(bar);
-      const bits = ['本周 ' + weekCount(h.id, ws) + '/7'];
-      const q = totalQty(h.id);
-      if (q && h.unit) bits.push('累计 ' + (Math.round(q * 10) / 10) + ' ' + h.unit);
-      bits.push(n < HABIT_GOAL ? '平均约 66 天才变自动，现在第 ' + n + ' 天' : '已经走过 66 天，很可能快成自动了');
-      li.appendChild(el('p', 'meta', bits.join('，')));
-      ul.appendChild(li);
-    });
-    // hard fights
-    $('hardWeek').textContent = hardFights(ws);
-    $('hardAll').textContent = hardFights('');
-    // heatmap + evidence
-    renderHeat();
+      const total = amount(h, days.reduce((s, d) => s + (Number(D.checks[d][h.id].qty) || 0), 0));
+      li.append(art(h, 'path-art'), top, bar);
+      const bits = [h.archived ? '已停用' : '', total && h.unit ? '累计 ' + total : ''].filter(Boolean);
+      if (bits.length) { const p = el('p', 'meta', bits.join('，')); p.style.gridColumn = '2'; li.appendChild(p); }
+      return li;
+    }));
+
+    const recent = [];
+    forest.planted.slice().sort((a, b) => b.at - a.at).forEach(p => { if (recent.length < 6 && !recent.includes(p.treeId)) recent.push(p.treeId); });
+    $('codexFrac').textContent = new Set(forest.planted.map(p => p.treeId)).size + '/' + TREES.length;
+    $('openCodex').hidden = !recent.length;
+    $('openCodex').replaceChildren(...recent.filter(treeById).map(id => Stickers.treeImg(treeById(id))));
     renderEvidence();
   }
-  function renderHeat() {
-    const box = $('heat');
-    box.replaceChildren();
-    const t = today();
-    const total = habits().length || 1;
-    const end = addDays(weekStart(t), 6);
-    const start = addDays(weekStart(t), -7 * 52);
+  /* The day a tree belongs to: its check-in's day, otherwise the day it was planted. */
+  function plantDay(p) {
+    const m = /^h:(\d{4}-\d{2}-\d{2}):/.exec(p.taskId || '');
+    return m ? m[1] : dayOf(p.at || 0);
+  }
+  function weekName(ws, t) {
+    const n = dayDiff(ws, weekStart(t)) / 7;
+    if (n < 2) return n ? '上周' : '这周';
+    const end = addDays(ws, 6);
+    return dateText(ws) + ' 到 ' + (end.slice(5, 7) === ws.slice(5, 7) ? dayDate(end).getDate() + '日' : dateText(end));
+  }
+  function renderWeek(t) {
+    const days = weekDays(weekAt);
+    const end = days[6];
+    const now = weekStart(t);
+    const firstTree = forest.planted.reduce((m, p) => { const k = plantDay(p); return p.at && k < m ? k : m; }, firstDay());
+    $('wkTitle').textContent = weekName(weekAt, t);
+    $('wkPrev').disabled = weekAt <= weekStart(firstTree);
+    $('wkNext').disabled = weekAt >= now;
+
+    const trees = forest.planted.filter(p => { const k = plantDay(p); return k >= weekAt && k <= end && treeById(p.treeId); })
+      .sort((a, b) => a.at - b.at)
+      .map(p => ({ id: p.id, tree: treeById(p.treeId), flip: p.flip, label: treeById(p.treeId).name + '，' + dayLabel(plantDay(p)) }));
+    Island.draw($('island'), trees, weekAt === now ? new Date().getHours() : 12, openTree);
+    if (!trees.length) $('island').appendChild(el('p', 'isle-empty', weekAt === now ? '这周做完的第一件事，会种在这里' : '这一周没有贴纸'));
+
+    const table = $('wkTable');
+    table.replaceChildren(el('span'));
+    days.forEach((d, i) => table.appendChild(el('span', 'wt-day' + (d === t ? ' today' : ''), WEEKDAYS[i])));
+    habits().forEach(h => {
+      table.appendChild(el('span', 'wt-name', h.name));
+      days.forEach(d => {
+        const done = !!checkOf(d, h.id);
+        const b = el('button', 'wt-cell' + (done ? ' done' : ''));
+        paint(b, h);
+        b.disabled = d > t;
+        b.setAttribute('aria-label', dayLabel(d) + '，' + h.name + (done ? '，做了' : '，没有记录'));
+        b.appendChild(el('i'));
+        b.addEventListener('click', () => openDay(d));
+        table.appendChild(b);
+      });
+    });
+
+    const rows = [];
+    const hard = hardWins(weekAt, end);
+    const line = text => { const li = el('li'); li.appendChild(el('span', null, text)); rows.push(li); };
+    if (hard) line('赢了 ' + hard + ' 次难的，累计 ' + hardWins('', '9999') + ' 次');
+    const g = gatesIn(weekAt, end);
+    if (g.length) line('想刷手机 ' + g.length + ' 次，' + turned(g) + ' 次关掉或转去做事');
+    days.forEach((d, i) => {
+      const j = D.journal[d];
+      if (j && j.win) rows.push(rowItem(d, j.win, j.mood, () => openDay(d), '周' + WEEKDAYS[i]));
+    });
+    $('wkList').replaceChildren(...rows);
+  }
+  /* One column a week, starting with the first week of use, so a young year is not one empty wall. */
+  function renderYear(t) {
+    const box = $('year');
+    const size = 18, gap = 4;
+    const fit = Math.max(10, Math.floor((box.clientWidth - 32) / (size + gap)));
+    const now = weekStart(t);
+    const used = dayDiff(weekStart(firstDay()), now) / 7 + 1;
+    const weeks = Math.min(53, Math.max(used, fit));
+    const start = used > 53 ? addDays(now, -52 * 7) : weekStart(firstDay());
+    const cells = [], labels = [];
     let active = 0;
-    for (let k = start; k <= end; k = addDays(k, 1)) {
-      const n = habits().filter(h => checkOf(k, h.id)).length;
-      if (n) active++;
-      const cell = el('i', 'hc');
-      if (k > t) cell.className = 'hc future';
-      else if (n) cell.dataset.l = String(Math.min(4, Math.ceil(n / total * 4)));
-      cell.title = k + (n ? '：' + n + ' 件' : '');
-      box.appendChild(cell);
+    for (let i = 0; i < weeks * 7; i++) {
+      const c = dayCell(addDays(start, i), t);
+      cells.push(c);
+      if (c.done.some(Boolean)) active++;
+      const day = +c.key.slice(8);
+      if (i % 7 === 0 && (i === 0 ? day <= 21 : day <= 7)) labels.push({ i, text: +c.key.slice(5, 7) + '月' });
     }
-    $('heatNote').textContent = active ? '这一年有 ' + active + ' 天走过至少一条路。空着的格子不要紧。' : '每做一件，这里就亮一格。空着的格子不要紧。';
-    requestAnimationFrame(() => { const w = box.parentElement; if (w) w.scrollLeft = w.scrollWidth; });
+    $('heatNote').textContent = active ? active + ' 天做过' : '';
+    putQuilt(box, { cells, rows: 7, size, gap, labels }, '这一年有 ' + active + ' 天做过至少一件');
+    box.scrollLeft = used > fit ? box.scrollWidth : 0;
   }
   function renderEvidence() {
-    const i = (D.settings.evi || 0) % EVIDENCE.length;
-    const e = EVIDENCE[i];
+    const e = EVIDENCE[(D.settings.evi || 0) % EVIDENCE.length];
     $('eviTitle').textContent = e[0];
     $('eviBody').textContent = e[1];
     $('eviSrc').textContent = e[2];
   }
+  function openVision() {
+    openSheet(panel => {
+      panel.append(el('h3', 'sheet-title', '想成为的我'), el('p', 'sheet-note', '每次打卡，都算为这个人投了一票。'));
+      const ta = sheetText(panel, 'visionInput', D.vision.text || '', '能用韩语聊天、英语口语流利、晚上能安静下来的我', 3);
+      sheetButton(panel, '保存', 'btn primary block', () => {
+        D.vision = { text: ta.value.trim(), at: Date.now() };
+        saveD();
+        closeSheet();
+        render();
+      });
+    });
+  }
 
-  /* ---------- notes page: journal, plans, weekly summary ---------- */
+  /* ---------- notes page: plans and past days ---------- */
   function renderNotes() {
     const t = today();
-    const j = D.journal[t] || {};
-    const win = $('jWin');
-    if (document.activeElement !== win) win.value = j.win || '';
-    const more = $('jText');
-    if (document.activeElement !== more) more.value = j.text || '';
-    $('jMoods').querySelectorAll('button').forEach(b => {
-      const on = b.dataset.mood === j.mood;
-      b.classList.toggle('on', on);
-      b.setAttribute('aria-pressed', on ? 'true' : 'false');
-    });
-    // recent wins
-    const past = Object.keys(D.journal).filter(k => k < t && D.journal[k] && D.journal[k].win).sort().reverse().slice(0, 7);
-    const ul = $('jPast');
-    ul.replaceChildren();
-    past.forEach(k => {
-      const li = el('li', 'up-row');
-      li.appendChild(el('span', 'up-date', dayLabel(k)));
-      li.appendChild(el('span', 'up-text', D.journal[k].win + (D.journal[k].mood ? '（' + D.journal[k].mood + '）' : '')));
-      ul.appendChild(li);
-    });
+    const past = Object.keys(D.journal).filter(k => k < t && D.journal[k] && (D.journal[k].win || D.journal[k].text)).sort().reverse();
+    const rows = past.slice(0, pastShown).map(k => rowItem(k, D.journal[k].win || D.journal[k].text, D.journal[k].mood, () => openDay(k)));
+    if (past.length > pastShown) {
+      const li = el('li');
+      sheetButton(li, '再往前看', 'text-btn', () => { pastShown += 30; renderNotes(); });
+      rows.push(li);
+    }
+    $('jPast').replaceChildren(...rows);
     $('jPastBox').hidden = !past.length;
-    // plans
-    const pl = $('planList');
-    pl.replaceChildren();
+
     const open = D.plans.filter(p => !p.done).sort((a, b) => (a.date || '9') < (b.date || '9') ? -1 : 1);
-    const doneP = D.plans.filter(p => p.done).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0)).slice(0, 5);
-    if (!open.length && !doneP.length) pl.appendChild(el('li', 'empty', '考试、课题节点这类带日期的事，放在这里'));
-    open.concat(doneP).forEach(p => {
+    const done = D.plans.filter(p => p.done).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0)).slice(0, 5);
+    $('planList').replaceChildren(...open.concat(done).map(p => {
       const li = el('li', 'item' + (p.done ? ' done' : ''));
       li.dataset.pid = p.id;
-      li.appendChild(checkButton(p.done ? '恢复' : '完成'));
-      const copy = el('div', 'copy');
-      copy.appendChild(el('span', 'title', p.text));
-      const overdue = !p.done && p.date && p.date < t;
-      copy.appendChild(el('span', 'tag' + (overdue ? ' soft-warn' : ''), p.date ? dayLabel(p.date) + (overdue ? '，日期过了，可以改一下' : '') : '没定日期'));
-      li.appendChild(copy);
-      const del = el('button', 'icon-btn quiet', '×');
-      del.dataset.act = 'del';
-      del.setAttribute('aria-label', '删除');
-      li.appendChild(del);
-      pl.appendChild(li);
-    });
-    renderWeekly();
+      const main = el('button', 'row-main');
+      main.dataset.act = 'edit';
+      const copy = el('span', 'copy');
+      const late = !p.done && p.date && p.date < t;
+      copy.append(el('span', 'title', p.text), el('span', 'tag', p.date ? dayLabel(p.date) + (late ? '，日期过了' : '') : '没定日期'));
+      main.appendChild(copy);
+      li.append(checkButton((p.done ? '恢复：' : '完成：') + p.text), main);
+      return li;
+    }));
   }
-  function weekSummary(ws) {
-    const we = addDays(ws, 7);
-    const rows = habits().map(h => {
-      const n = weekCount(h.id, ws);
-      let q = 0;
-      for (let i = 0; i < 7; i++) { const c = checkOf(addDays(ws, i), h.id); if (c) q += Number(c.qty) || 0; }
-      return { h, n, q };
-    });
-    const g = gatesIn(ws, we);
-    const wins = [];
-    for (let i = 0; i < 7; i++) { const j = D.journal[addDays(ws, i)]; if (j && j.win) wins.push([addDays(ws, i), j.win]); }
-    let hard = 0;
-    for (let i = 0; i < 7; i++) Object.values(D.checks[addDays(ws, i)] || {}).forEach(c => { if (c.hard) hard++; });
-    hard += g.filter(x => x.choice === 'close').length;
-    return { ws, rows, gates: g.length, turned: g.filter(x => x.choice === 'do' || x.choice === 'close').length, passed: g.filter(x => x.choice === 'pass').length, wins, hard };
+  function planById(id) { return D.plans.find(p => p.id === id) || null; }
+  function togglePlan(p) {
+    p.done = !p.done;
+    p.doneAt = p.done ? Date.now() : 0;
+    p.u = Date.now();
+    saveD();
+    if (!p.done) { unplant('p:' + p.id); render(); return; }
+    const info = plant('p:' + p.id, p.doneAt);
+    confetti();
+    render();
+    toast(info ? '计划完成，得到「' + info.tree.name + '」' : '计划完成', { tree: info && info.tree, undo: () => { const x = planById(p.id); if (x && x.done) togglePlan(x); } });
+    celebrate(info);
   }
-  function renderWeekly() {
-    const ws = addDays(weekStart(today()), -7);
-    const s = weekSummary(ws);
-    $('wkTitle').textContent = '上周小结（' + ws.slice(5).replace('-', '/') + ' 起）';
-    const ul = $('wkList');
-    ul.replaceChildren();
-    s.rows.forEach(r => {
-      ul.appendChild(el('li', null, r.h.name + '：' + r.n + ' 天' + (r.q && r.h.unit ? '，共 ' + r.q + ' ' + r.h.unit : '')));
+  function openPlan(id) {
+    const p = planById(id);
+    if (!p) return;
+    openSheet(panel => {
+      panel.appendChild(el('h3', 'sheet-title', '修改计划'));
+      const text = field(panel, '计划', 'text', p.text);
+      const date = field(panel, '日期', 'date', p.date);
+      sheetButton(panel, '保存', 'btn primary block', () => {
+        const x = planById(id);
+        if (!text.value.trim()) { text.focus(); return; }
+        if (x) Object.assign(x, { text: text.value.trim(), date: date.value, u: Date.now() });
+        saveD();
+        closeSheet();
+        render();
+      });
+      sheetButton(panel, '删除', 'sheet-action danger', () => {
+        const x = planById(id);
+        D.plans = D.plans.filter(y => y !== x);
+        saveD();
+        closeSheet();
+        render();
+        if (x) toast('已删除', { undo: () => { D.plans.push(Object.assign(x, { u: Date.now() })); saveD(); render(); } });
+      });
     });
-    ul.appendChild(el('li', null, '想刷手机 ' + s.gates + ' 次，转去做事或关掉 ' + s.turned + ' 次'));
-    ul.appendChild(el('li', null, '赢了 ' + s.hard + ' 次难的'));
-    s.wins.forEach(w => ul.appendChild(el('li', 'wk-win', dayLabel(w[0]) + '：' + w[1])));
   }
+
+  /* ---------- export ---------- */
   function markdown() {
+    const t = today();
     const lines = ['# Eureka 记录', ''];
-    const ws = weekStart(today());
-    for (let i = 4; i >= 0; i--) {
-      const s = weekSummary(addDays(ws, -7 * i));
-      if (!s.gates && !s.hard && s.rows.every(r => !r.n)) continue;   // skip empty weeks
-      lines.push('## ' + s.ws + (i === 0 ? ' 这周（到今天）' : ' 那周'), '');
-      s.rows.forEach(r => lines.push('- ' + r.h.name + '：' + r.n + ' 天' + (r.q && r.h.unit ? '，共 ' + r.q + ' ' + r.h.unit : '')));
-      lines.push('- 想刷手机 ' + s.gates + ' 次，转去做事或关掉 ' + s.turned + ' 次，放行 ' + s.passed + ' 次');
-      lines.push('- 赢了 ' + s.hard + ' 次难的', '');
-    }
-    lines.push('## 每天', '');
-    Object.keys(D.journal).sort().forEach(k => {
-      const j = D.journal[k];
-      if (!j || (!j.win && !j.text)) return;
-      lines.push('### ' + k + (j.mood ? '（' + j.mood + '）' : ''));
-      if (j.win) lines.push('小胜利：' + j.win);
-      if (j.text) lines.push('', j.text);
+    if (D.vision.text) lines.push('想成为的我：' + D.vision.text, '');
+    const days = Array.from(new Set(Object.keys(D.checks).concat(Object.keys(D.journal)))).sort();
+    for (let ws = weekStart(days[0] || t); ws <= t; ws = addDays(ws, 7)) {
+      const wd = weekDays(ws);
+      if (!wd.some(d => days.includes(d))) continue;
+      lines.push('## ' + ws + ' 那周', '');
+      D.habits.forEach(h => {
+        const got = wd.filter(d => checkOf(d, h.id));
+        if (!got.length && h.archived) return;
+        const total = amount(h, got.reduce((s, d) => s + (Number(checkOf(d, h.id).qty) || 0), 0));
+        lines.push('- ' + h.name + '：' + got.length + ' 天' + (total ? '，共 ' + total : ''));
+      });
+      const hard = hardWins(ws, wd[6]);
+      if (hard) lines.push('- 赢了 ' + hard + ' 次难的');
+      const g = gatesIn(ws, wd[6]);
+      if (g.length) lines.push('- 想刷手机 ' + g.length + ' 次，' + turned(g) + ' 次关掉或转去做事');
       lines.push('');
-    });
+      wd.forEach(d => {
+        const j = D.journal[d] || {};
+        const did = D.habits.filter(h => checkOf(d, h.id)).map(h => {
+          const c = checkOf(d, h.id);
+          const more = [amount(h, c.qty), c.hard ? '有点难' : '', c.note].filter(Boolean).join('，');
+          return h.name + (more ? '（' + more + '）' : '');
+        });
+        if (!did.length && !j.win && !j.text && !j.mood) return;
+        lines.push('### ' + d + (j.mood ? '（' + j.mood + '）' : ''));
+        if (did.length) lines.push('做了：' + did.join('、'));
+        if (j.win) lines.push('小胜利：' + j.win);
+        if (j.text) lines.push('', j.text);
+        lines.push('');
+      });
+    }
+    const list = (title, rows) => { if (rows.length) lines.push('## ' + title, '', ...rows, ''); };
+    list('计划', D.plans.map(p => '- [' + (p.done ? 'x' : ' ') + '] ' + p.text + (p.date ? '（' + p.date + '）' : '')));
+    list('念头', items.map(i => '- [' + (i.done ? 'x' : ' ') + '] ' + textOf(i) + (i.cat === 'long' ? '（长期）' : '')));
     return lines.join('\n');
   }
-  function saveJournal(patch) {
-    const t = today();
-    D.journal[t] = Object.assign({}, D.journal[t] || {}, patch, { at: Date.now() });
-    saveD();
-  }
 
-  /* ---------- gate page (opened by the iPhone shortcut) ---------- */
-  function cleanAppName(s) { return String(s || '').replace(/[<>]/g, '').slice(0, 30); }
-  function openGate(app) {
-    app = cleanAppName(app) || '这个 App';
-    const g = { id: Date.now() + '' + Math.random(), app, at: Date.now(), choice: null };
-    D.gates.push(g);
-    if (D.gates.length > 3000) D.gates = D.gates.slice(-3000);
-    saveD();
-    gateId = g.id;
-    $('gateApp').textContent = '你想打开 ' + app + '。';
-    const todo = habits().filter(h => !doneToday(h.id));
-    const ul = $('gateTodo');
-    ul.replaceChildren();
-    $('gateTodoBox').hidden = !todo.length;
-    todo.slice(0, 3).forEach(h => {
-      const b = el('button', 'gate-do');
-      b.type = 'button';
-      b.dataset.hid = h.id;
-      paint(b, h);
-      b.appendChild(el('b', null, (h.name || '').replace(/\s*·\s*/g, ' ')));
-      b.appendChild(el('span', null, h.min ? '最小版本：' + h.min : ''));
-      ul.appendChild(b);
+  /* ---------- settings ---------- */
+  function sortHabits() {
+    D.habits.sort((a, b) => mins(a.time) - mins(b.time) || (a.order || 0) - (b.order || 0));
+    D.habits.forEach((x, i) => { if (x.order !== i + 1) Object.assign(x, { order: i + 1, updatedAt: Date.now() }); });
+  }
+  function freeColor() {
+    const used = habits().map(h => Stickers.colorIndex(h));
+    const i = Stickers.COLORS.findIndex((c, k) => !used.includes(k));
+    return i < 0 ? D.habits.length % Stickers.COLORS.length : i;
+  }
+  function openEdit(hid) {
+    const h = hid ? habitById(hid) : { name: '', remind: true };
+    if (!h) return;
+    openSheet(panel => {
+      panel.appendChild(el('h3', 'sheet-title', hid ? '修改这件事' : '加一件每天的事'));
+      const name = field(panel, '名字', 'text', h.name);
+      const min = field(panel, '最小版本，做到这个就算', 'text', h.min);
+      const time = field(panel, '时间', 'time', h.time);
+      const unit = field(panel, '记数单位，比如 课、分钟', 'text', h.unit);
+      const link = field(panel, '打开的地址', 'text', h.link);
+      const ifThen = field(panel, '如果…就…', 'text', h.ifThen);
+      link.autocapitalize = 'off';
+      const remind = pressChip('到点还没做就提醒', h.remind !== false);
+      panel.appendChild(remind);
+      sheetButton(panel, '保存', 'btn primary block', () => {
+        if (!name.value.trim()) { name.focus(); return; }
+        const address = link.value.trim();
+        const next = {
+          name: name.value.trim(), min: min.value.trim(), ifThen: ifThen.value.trim(),
+          time: /^\d{2}:\d{2}/.test(time.value) ? time.value.slice(0, 5) : '', unit: unit.value.trim(),
+          link: address && !/^[a-z][a-z0-9+.-]*:/i.test(address) ? 'https://' + address : /^(javascript|data):/i.test(address) ? '' : address,
+          remind: isPressed(remind), updatedAt: Date.now()
+        };
+        const x = hid && habitById(hid);
+        if (x) Object.assign(x, next);
+        else D.habits.push(Object.assign({ id: 'h-' + Date.now().toString(36), color: freeColor(), order: D.habits.length + 1 }, next));
+        sortHabits();
+        saveD();
+        closeSheet();
+        render();
+        toast(hid ? '改好了' : '加上了');
+      });
+      if (hid) sheetButton(panel, '停用这件事', 'sheet-action danger', () => setArchived(hid, true));
     });
-    $('gateNone').hidden = !!todo.length;
-    $('gateDone').hidden = true;
-    $('gateChoices').hidden = false;
-    $('gate').hidden = false;
-    lockBody();
   }
-  function chooseGate(choice, hid) {
-    const g = D.gates.find(x => x.id === gateId);
-    if (g && !g.choice) {
-      g.choice = choice;
-      if (hid) g.habitId = hid;
-      saveD();
-    }
-  }
-  function closeGate() {
-    $('gate').hidden = true;
-    unlockBody();
-    const u = new URL(location.href);
-    if (u.searchParams.has('gate')) {
-      u.searchParams.delete('gate');
-      history.replaceState(null, '', u.pathname + (u.search || '') + u.hash);
-    }
+  function setArchived(hid, off) {
+    const h = habitById(hid);
+    if (!h) return;
+    if (!off && habits().length >= MAX_HABITS) { toast('最多放 ' + MAX_HABITS + ' 件'); return; }
+    Object.assign(h, { archived: off, updatedAt: Date.now() });
+    saveD();
+    closeSheet();
     render();
+    toast(off ? '停用了，以前的记录都在' : '恢复了', off ? { undo: () => setArchived(hid, false) } : null);
   }
-  function bindGate() {
-    $('gateTodo').addEventListener('click', e => {
-      const b = e.target.closest('.gate-do');
-      if (!b) return;
-      const h = habitById(b.dataset.hid);
-      if (!h) return;
-      chooseGate('do', h.id);
-      closeGate();
-      setTimeout(() => go(h, true), 120);
-    });
-    $('gateClose').addEventListener('click', () => {
-      chooseGate('close');
-      const info = plantFor('g:' + gateId, false);
-      award(RITUAL_PTS, '忍住了', Date.now());
-      $('gateChoices').hidden = true;
-      $('gateTodoBox').hidden = true;
-      $('gateNone').hidden = true;
-      $('gateDone').hidden = false;
-      $('gateWins').textContent = '本周已经赢了 ' + hardFights(weekStart(today())) + ' 次难的。';
-      if (info) setTimeout(() => openReveal(info), 300);
-    });
-    $('gatePass').addEventListener('click', () => {
-      const g = D.gates.find(x => x.id === gateId);
-      chooseGate('pass');
-      const app = g ? g.app : '';
-      closeGate();
-      location.href = 'shortcuts://run-shortcut?name=' + encodeURIComponent('Eureka 放行') + '&input=text&text=' + encodeURIComponent(app);
-    });
-    $('gateBack').addEventListener('click', closeGate);
+  function renderSettings() {
+    $('habitList').replaceChildren(...habits().concat(D.habits.filter(h => h.archived)).map(h => {
+      const li = el('li', h.archived ? 'off' : '');
+      const b = el('button');
+      b.innerHTML = Stickers.habitArt(h);
+      const copy = el('span');
+      copy.append(el('b', null, h.name), el('span', 'meta', h.archived ? '已停用，点一下恢复' : [h.time, h.remind === false ? '不提醒' : ''].filter(Boolean).join('，') || '不定时'));
+      b.appendChild(copy);
+      b.addEventListener('click', () => h.archived ? setArchived(h.id, false) : openEdit(h.id));
+      li.appendChild(b);
+      return li;
+    }));
+    $('habitAdd').hidden = habits().length >= MAX_HABITS;
+    renderSync();
   }
-
-  /* ---------- sync card ---------- */
   function renderSync() {
-    const S = window.EurekaSync ? window.EurekaSync.state : null;
+    const S = window.EurekaSync && window.EurekaSync.state;
     if (!S) return;
-    const line = $('syncLine');
-    $('syncLogin').hidden = S.loggedIn || !S.loginEnabled;
+    $('syncOff').hidden = !(S.loggedIn === false && S.loginEnabled && S.wasIn);
+    $('syncLogin').hidden = S.loggedIn !== false || !S.loginEnabled;
     $('syncIn').hidden = !S.loggedIn;
-    if (!S.loginEnabled && !S.loggedIn) line.textContent = '这个网址没有连上服务器，数据只存在这台设备。';
-    else if (!S.loggedIn) line.textContent = '登录后，手机和电脑的数据会同步，拦截页和主页也共用一份数据。';
-    else if (S.busy) line.textContent = '正在同步…';
-    else if (S.error) line.textContent = S.error;
-    else if (S.last) { const d = new Date(S.last); line.textContent = '已同步，' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
-    else line.textContent = '已登录';
+    const last = S.last ? new Date(S.last) : null;
+    $('syncLine').textContent = S.loggedIn === null ? '现在连不上服务器，数据先存在这台设备，连上后会自动同步。'
+      : !S.loggedIn ? (S.loginEnabled ? '登录后，手机和电脑用同一份数据，到点还没做会提醒。' : '服务器还没设置密码，数据只存在这台设备。')
+      : S.error ? S.error
+      : last ? '已同步，' + pad(last.getHours()) + ':' + pad(last.getMinutes()) : '正在同步…';
+    $('pushOn').textContent = pushIsOn() ? '关掉提醒' : '打开提醒';
   }
-  function bindSync() {
-    $('syncGo').addEventListener('click', async () => {
+  function pushIsOn() { return !!(window.EurekaSync.state.push && D.settings.pushOn !== false); }
+  function bindSettings() {
+    $('habitAdd').addEventListener('click', () => openEdit(null));
+    $('syncLogin').addEventListener('submit', async e => {
+      e.preventDefault();
       const pw = $('syncPw').value;
       if (!pw) { $('syncPw').focus(); return; }
       $('syncGo').disabled = true;
       const err = await window.EurekaSync.login(pw);
       $('syncGo').disabled = false;
-      if (err) toast(err);
-      else { $('syncPw').value = ''; toast('登录了，数据开始同步'); }
+      if (!err) $('syncPw').value = '';
+      toast(err || '登录了');
+      renderSettings();
+    });
+    $('syncOut').addEventListener('click', async () => {
+      const err = await window.EurekaSync.logout();
+      toast(err || '退出了，数据还在这台设备');
       renderSync();
     });
-    $('syncPw').addEventListener('keydown', e => { if (e.key === 'Enter') $('syncGo').click(); });
-    $('syncOut').addEventListener('click', async () => { await window.EurekaSync.logout(); toast('已退出，数据还留在这台设备'); });
     $('pushOn').addEventListener('click', async () => {
+      const off = pushIsOn();
       $('pushOn').disabled = true;
       try {
-        const err = await window.EurekaSync.enablePush();
-        toast(err || '提醒打开了，应该马上会收到一条测试通知');
-        if (!err) { D.settings.pushOn = true; saveD(); }
-      } catch (e) { toast('提醒没开成功'); }
+        const err = off ? '' : await window.EurekaSync.enablePush();
+        if (!err) { D.settings.pushOn = !off; saveD(); }
+        toast(err || (off ? '提醒关掉了' : '提醒打开了，马上会收到一条测试'));
+      } catch (e) { toast('提醒没有打开成功，再试一次'); }
       $('pushOn').disabled = false;
+      renderSync();
     });
+    $('mdExport').addEventListener('click', () => giveFile('eureka-记录-' + today() + '.md', markdown(), 'text/markdown'));
+    $('syncOff').addEventListener('click', () => $('openSettings').click());
+  }
+
+  /* ---------- gate page (opened by the iPhone shortcut) ---------- */
+  function openGate(app) {
+    app = String(app || '').slice(0, 30) || '这个 App';
+    const g = { id: newId(), app, at: Date.now(), choice: null };
+    D.gates.push(g);
+    if (D.gates.length > 3000) D.gates = D.gates.slice(-3000);
+    saveD();
+    gateId = g.id;
+    const t = today();
+    $('gateApp').textContent = '你想打开 ' + app + '。';
+    const todo = habits().filter(h => !checkOf(t, h.id)).slice(0, 3);
+    $('gateTodoBox').hidden = !todo.length;
+    $('gateTodo').replaceChildren(...todo.map(h => {
+      const b = el('button', 'gate-do');
+      b.dataset.hid = h.id;
+      b.innerHTML = Stickers.habitArt(h);
+      const copy = el('span');
+      copy.appendChild(el('b', null, h.name));
+      if (h.min) copy.appendChild(el('small', null, h.min));
+      b.appendChild(copy);
+      return b;
+    }));
+    $('gateNone').hidden = !!todo.length;
+    $('gateDone').hidden = true;
+    $('gateChoices').hidden = false;
+    showLayer('gate');
+  }
+  function chooseGate(choice, hid) {
+    const g = D.gates.find(x => x.id === gateId);
+    if (!g || g.choice) return g;
+    g.choice = choice;
+    if (hid) g.habitId = hid;
+    saveD();
+    return g;
+  }
+  function closeGate() {
+    hideLayer('gate');
+    const u = new URL(location.href);
+    u.searchParams.delete('gate');
+    history.replaceState(null, '', u.pathname + u.search + u.hash);
+    render();
+  }
+  function bindGate() {
+    $('gateTodo').addEventListener('click', e => {
+      const b = e.target.closest('.gate-do');
+      const h = b && habitById(b.dataset.hid);
+      if (!h) return;
+      chooseGate('do', h.id);
+      closeGate();
+      if (h.link) location.href = h.link;
+      else openDetail(h.id, today());
+    });
+    $('gateClose').addEventListener('click', () => {
+      chooseGate('close');
+      const info = plant('g:' + gateId, Date.now());
+      const t = today();
+      $('gateChoices').hidden = true;
+      $('gateTodoBox').hidden = true;
+      $('gateNone').hidden = true;
+      $('gateDone').hidden = false;
+      $('gateSticker').replaceChildren(...(info ? [Stickers.treeImg(info.tree)] : []));
+      $('gateWins').textContent = '这周赢了 ' + hardWins(weekStart(t), t) + ' 次难的。';
+      celebrate(info);
+    });
+    $('gatePass').addEventListener('click', () => {
+      const g = chooseGate('pass');
+      closeGate();
+      location.href = 'shortcuts://run-shortcut?name=' + encodeURIComponent('Eureka 放行') + '&input=text&text=' + encodeURIComponent(g ? g.app : '');
+    });
+    $('gateBack').addEventListener('click', closeGate);
   }
 
   /* ---------- wiring ---------- */
-  function renderAll() {
-    renderToday();
-    renderProgress();
-    renderNotes();
-    renderSync();
+  function draw(v) {
+    drawnDay = today();
+    if (v === 'home') renderToday();
+    else if (v === 'stats') renderProgress();
+    else renderNotes();
+    if (isOpen('settings')) renderSettings();
+  }
+  function onNewDay() {
+    if (document.visibilityState === 'visible' && today() !== drawnDay) { commitJournals(); render(); }
   }
   function bind() {
-    MOODS.forEach(m => {
-      const b = el('button', 'chip', m);
-      b.dataset.mood = m;
-      b.setAttribute('aria-pressed', 'false');
-      $('jMoods').appendChild(b);
-    });
     $('ritList').addEventListener('click', e => {
       const btn = e.target.closest('[data-act]');
       if (!btn) return;
-      const li = btn.closest('li');
-      const h = li && habitById(li.dataset.hid);
+      const day = today();
+      if ($('ritList').dataset.day !== day) { render(); return; }   // the page still showed yesterday
+      const h = habitById(btn.closest('li').dataset.hid);
       if (!h) return;
-      const act = btn.dataset.act;
-      if (act === 'toggle') { if (doneToday(h.id)) openDetail(h); else check(h.id); }
-      else openDetail(h);
+      if (btn.dataset.act === 'go') go(h);
+      else if (btn.dataset.act === 'toggle' && !checkOf(day, h.id)) check(h.id);
+      else openDetail(h.id, day);
     });
-    $('visionEdit').addEventListener('click', () => {
-      openSheet(panel => {
-        panel.appendChild(el('h3', 'sheet-title', '想成为的我'));
-        panel.appendChild(el('p', 'sheet-note', '写下想成为的人。每次打卡，都算为这个人投了一票。'));
-        const ta = el('textarea', 'sheet-input');
-        ta.rows = 3;
-        ta.value = D.vision.text || '';
-        ta.placeholder = '比如：能用韩语聊天、英语口语流利、晚上能安静下来的我';
-        panel.appendChild(ta);
-        const ok = el('button', 'btn primary block', '保存');
-        ok.addEventListener('click', () => {
-          D.vision = { text: ta.value.trim(), at: Date.now() };
-          saveD();
-          closeSheet();
-          render();
-        });
-        panel.appendChild(ok);
-        setTimeout(() => ta.focus(), 280);
-      });
+    $('pill').addEventListener('click', () => setView('stats'));
+    $('weekBanner').addEventListener('click', () => {
+      D.settings.weekSeen = today();
+      saveD();
+      weekAt = addDays(weekStart(today()), -7);
+      setView('stats');
+      $('weekCard').scrollIntoView({ block: 'start' });
     });
+    $('wkPrev').addEventListener('click', () => { weekAt = addDays(weekAt, -7); renderWeek(today()); });
+    $('wkNext').addEventListener('click', () => { weekAt = addDays(weekAt, 7); renderWeek(today()); });
+    $('visionEdit').addEventListener('click', openVision);
     $('eviNext').addEventListener('click', () => {
       D.settings.evi = ((D.settings.evi || 0) + 1) % EVIDENCE.length;
       saveD();
       renderEvidence();
     });
-    $('jWin').addEventListener('change', () => { saveJournal({ win: $('jWin').value.trim() }); toast('记下了'); renderNotes(); });
-    $('jText').addEventListener('change', () => saveJournal({ text: $('jText').value.trim() }));
-    $('jMoods').addEventListener('click', e => {
-      const b = e.target.closest('button');
-      if (!b) return;
-      const cur = (D.journal[today()] || {}).mood;
-      saveJournal({ mood: cur === b.dataset.mood ? '' : b.dataset.mood });
-      renderNotes();
-    });
-    $('planAdd').addEventListener('click', () => {
+    $('planForm').addEventListener('submit', e => {
+      e.preventDefault();
       const text = $('planText').value.trim();
       if (!text) { $('planText').focus(); return; }
-      D.plans.push({ id: Date.now() + '' + Math.random(), text, date: $('planDate').value || '', done: false, at: Date.now() });
+      D.plans.push({ id: newId(), text, date: $('planDate').value || '', done: false, at: Date.now() });
       saveD();
       $('planText').value = '';
+      $('planDate').value = '';
       render();
-      toast('放进计划了');
     });
     $('planList').addEventListener('click', e => {
       const btn = e.target.closest('[data-act]');
-      const li = btn && btn.closest('li');
-      const p = li && D.plans.find(x => x.id === li.dataset.pid);
+      const p = btn && planById(btn.closest('li').dataset.pid);
       if (!p) return;
-      if (btn.dataset.act === 'toggle') {
-        p.done = !p.done;
-        p.doneAt = p.done ? Date.now() : 0;
-        if (p.done) { award(10, '计划完成', Date.now()); confetti(); }
-        else unaward(10, Date.now());
-      } else if (btn.dataset.act === 'del') {
-        D.plans = D.plans.filter(x => x !== p);
-        toast('删掉了');
-      }
-      saveD();
-      render();
+      if (btn.dataset.act === 'toggle') togglePlan(p);
+      else openPlan(p.id);
     });
-    $('mdExport').addEventListener('click', () => {
-      const blob = new Blob([markdown()], { type: 'text/markdown' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = 'eureka-记录-' + today() + '.md';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    let width = window.innerWidth;
+    window.addEventListener('resize', () => {
+      if (window.innerWidth === width) return;
+      width = window.innerWidth;
+      if (view === 'stats') renderYear(today());
     });
-    $('weekGo').addEventListener('click', () => {
-      D.settings.weekSeen = weekStart(today());
-      saveD();
-      setView('notes');
-      render();
-    });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) commitJournals(); else onNewDay(); });
+    window.addEventListener('pagehide', commitJournals);
+    window.addEventListener('pageshow', onNewDay);
+    setInterval(onNewDay, 30000);
+    // Another tab of the same browser changed something: take it over instead of overwriting it later.
+    window.addEventListener('storage', reloadIfChanged);
     bindGate();
-    bindSync();
+    bindSettings();
+  }
+  function reloadIfChanged() {
+    const changed = [ITEM_KEY, STAT_KEY, FOREST_KEY, DAILY_KEY].some(k => localStorage.getItem(k) !== lastRaw[k] && localStorage.getItem(k) !== null);
+    if (!changed) return;
+    loadAll();
+    load();
+    render();
   }
 
   window.Daily = {
     get: () => D,
-    set: v => { D = v; ensure(); },
+    set: v => { D = fix(v); },
+    fix,
     save: saveD,
-    render: renderAll,
+    render: draw,
+    renderSettings,
     renderSync,
+    reloadIfChanged,
+    commitJournals,
+    habitName: id => { const h = habitById(id); return h ? h.name : ''; },
     openGate,
-    weekSummary,
     markdown
   };
 
-  // app.js render() now also draws the daily parts.
-  const baseRender = render;
-  render = function () { baseRender(); renderAll(); };
-
   bind();
-  render();
+  setView({ '#notes': 'notes', '#stats': 'stats' }[location.hash] || 'home');
+  restoreSession();
   const q = new URL(location.href).searchParams;
   if (q.has('gate')) openGate(q.get('gate'));
-  else if (location.hash === '#notes') setView('notes');
-  else if (location.hash === '#stats') setView('stats');
-  setInterval(() => { if (document.visibilityState === 'visible' && !document.body.classList.contains('lock')) renderToday(); }, 60000);
 })();

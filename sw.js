@@ -1,12 +1,14 @@
-const CACHE = 'eureka-v19';
+/* The app opens from this cache right away, network or not. The server fills in the version from
+   the files themselves (server/app.py, sw_script), so any change to them installs a new cache;
+   js/app.js then switches to it. */
+const CACHE = 'eureka-dev';
 const FILES = [
   './',
-  'index.html',
   'css/app.css',
-  'css/daily.css',
-  'css/theme.css',
-  'js/app.js',
   'js/trees.js',
+  'js/stickers.js',
+  'js/island.js',
+  'js/app.js',
   'js/daily.js',
   'js/sync.js',
   'manifest.json',
@@ -14,32 +16,13 @@ const FILES = [
   'favicon.ico',
   'apple-touch-icon.png',
   'icon-192.png',
-  'icon-512.png',
-  'icon-maskable-192.png',
-  'icon-maskable-512.png',
-  'splash/iphone-se-light.png',
-  'splash/iphone-se-dark.png',
-  'splash/iphone-x-light.png',
-  'splash/iphone-x-dark.png',
-  'splash/iphone-11-light.png',
-  'splash/iphone-11-dark.png',
-  'splash/iphone-13-light.png',
-  'splash/iphone-13-dark.png',
-  'splash/iphone-14-pro-light.png',
-  'splash/iphone-14-pro-dark.png',
-  'splash/iphone-14-plus-light.png',
-  'splash/iphone-14-plus-dark.png',
-  'splash/iphone-14-pm-light.png',
-  'splash/iphone-14-pm-dark.png',
-  'splash/iphone-16-pro-light.png',
-  'splash/iphone-16-pro-dark.png',
-  'splash/iphone-16-pm-light.png',
-  'splash/iphone-16-pm-dark.png'
+  'icon-512.png'
 ];
 
 self.addEventListener('install', event => {
   self.skipWaiting();
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES)));
+  // 'reload' goes past the browser's own cache, so one version never mixes old and new files
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))));
 });
 
 self.addEventListener('activate', event => {
@@ -52,28 +35,12 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   const req = event.request;
   if (req.method !== 'GET') return;
+  const url = new URL(req.url);
   // Sync and login go straight to the server, never from the cache.
-  try { if (new URL(req.url).pathname.startsWith('/api/')) return; } catch (e) { return; }
-  event.respondWith(
-    fetch(req).then(res => {
-      try {
-        const url = new URL(req.url);
-        if (res.ok && url.origin === self.location.origin) {
-          const copy = res.clone();
-          caches.open(CACHE).then(cache => cache.put(req, copy)).catch(() => {});
-        }
-      } catch (e) { /* ignore non-http requests */ }
-      return res;
-    }).catch(async () => {
-      const hit = await caches.match(req);
-      if (hit) return hit;
-      if (req.mode === 'navigate') {
-        const page = await caches.match('./index.html');
-        if (page) return page;
-      }
-      return new Response('', { status: 504, statusText: 'Offline' });
-    })
-  );
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
+  event.respondWith(caches.open(CACHE)
+    .then(cache => cache.match(req.mode === 'navigate' ? './' : req, { ignoreSearch: true }))
+    .then(hit => hit || fetch(req)));
 });
 
 // Reminders from the Eureka server ("到点还没做才提醒").

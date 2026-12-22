@@ -5,16 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#F1F2FF" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#14131F" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#17152A" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Eureka！">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<title>Eureka！灵感记事本</title>
-<style>html{background:#F1F2FF} @media (prefers-color-scheme:dark){html{background:#14131F}}</style>
+<title>Eureka！</title>
+<style>html{background:#F1F2FF} @media (prefers-color-scheme:dark){html{background:#17152A}}</style>
 <link rel="stylesheet" href="css/app.css">
-<link rel="stylesheet" href="css/daily.css">
-<link rel="stylesheet" href="css/theme.css">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
@@ -39,239 +37,164 @@
 <link rel="apple-touch-startup-image" href="splash/iphone-16-pm-dark.png" media="(prefers-color-scheme: dark) and (device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
 </head>
 <body>
-<main id="viewHome">
+<main id="viewHome" class="view">
   <header class="page-head today-head">
     <div>
       <p class="today-date" id="bandDate"></p>
-      <h1 class="big-count" aria-label="今天完成了几件"><b id="ritCount">0</b><small id="ritTotal">/4</small><span id="ritLabel">今天完成的习惯</span></h1>
+      <h1 class="big-count"><b id="ritCount">0</b><small id="ritTotal">/4</small><span id="ritLabel"></span></h1>
     </div>
-    <button type="button" id="pill" class="pill" aria-label="查看进度"></button>
+    <button type="button" id="pill" class="pill"></button>
   </header>
-
-  <section class="rituals" id="rituals" aria-label="每天的习惯">
-    <ul id="ritList" class="tiles"></ul>
-    <p class="meta rit-note" id="ritNote"></p>
-  </section>
-
-  <section class="gate-strip" id="todayGate" aria-label="今天想刷手机" hidden>
-    <p><b id="todayGateWant">0</b><span>次想刷</span></p>
-    <p><b id="todayGateN">0</b><span>次关掉或转去做事</span></p>
-  </section>
-
-  <section class="card days66" aria-labelledby="daysTitle">
-    <h2 class="card-title" id="daysTitle">66 天</h2>
-    <div class="days" id="days66" role="img"></div>
-    <p class="meta" id="daysNote"></p>
-  </section>
-
-  <section class="card week-banner" id="weekBanner" hidden>
-    <p class="kicker">新的一周</p>
-    <p class="meta">看一眼上周走了几条路，想想这周哪件事的最小版本要调一调。</p>
-    <button type="button" id="weekGo" class="btn soft block">看上周小结</button>
-  </section>
-
-  <section class="card upcoming" id="upcoming" hidden>
-    <h2 class="card-title">接下来 7 天</h2>
-    <ul id="upList"></ul>
-  </section>
-
-</main>
-
-<main id="viewStats" hidden>
-  <header class="page-head">
-    <div>
-      <h1>进度</h1>
-      <p class="sub">做完会留下来。断了一天，也没关系。</p>
+  <div class="cols">
+    <div class="col">
+      <button type="button" class="card notice" id="syncOff" hidden>同步断开了，点这里重新登录</button>
+      <section aria-label="每天的习惯">
+        <ul id="ritList" class="tiles"></ul>
+        <p class="meta rit-note" id="ritNote" hidden></p>
+      </section>
+      <section class="card">
+        <h2 class="card-title">今天的小胜利</h2>
+        <div id="todayJournal"></div>
+      </section>
     </div>
-  </header>
-  <section class="card vision-card">
-    <div class="hero-top">
-      <p class="kicker">想成为的我</p>
-      <button type="button" id="visionEdit" class="text-btn">写一写</button>
-    </div>
-    <p id="visionText" class="vision-text"></p>
-    <p id="visionVotes" class="meta"></p>
-  </section>
-  <section class="card">
-    <h2 class="card-title">每条路走了多少次</h2>
-    <ul id="pathList" class="path-list"></ul>
-  </section>
-  <section class="metrics" aria-label="硬仗">
-    <div><b id="hardWeek">0</b><span>本周赢了几次难的</span></div>
-    <div><b id="hardAll">0</b><span>一共赢了几次难的</span></div>
-  </section>
-  <section class="card">
-    <h2 class="card-title">这一年</h2>
-    <div class="heat-wrap"><div id="heat" class="heat"></div></div>
-    <p id="heatNote" class="meta"></p>
-  </section>
-  <section class="card evidence">
-    <div class="hero-top">
-      <p class="kicker">为什么重复有用</p>
-      <button type="button" id="eviNext" class="text-btn">下一张</button>
-    </div>
-    <h3 id="eviTitle"></h3>
-    <p id="eviBody"></p>
-    <p id="eviSrc" class="meta"></p>
-  </section>
-  <section class="card level-card">
-    <div class="level-top">
-      <h2 id="lv"></h2>
-      <p id="pts" class="pts"></p>
-    </div>
-    <div class="level-bar" aria-hidden="true"><i id="barFill"></i></div>
-    <p id="toNext" class="meta"></p>
-  </section>
-  <section class="card grove-card" id="groveCard">
-    <div class="grove-top">
-      <div class="grove-countline">
-        <h2 class="card-title">我的森林</h2>
-        <p class="grove-total"><b id="groveCount">0</b><span>棵树</span></p>
-      </div>
-      <button type="button" id="openCodex" class="text-btn">图鉴</button>
-    </div>
-    <div class="rarity-chips" id="rarityChips" aria-label="稀有度"></div>
-    <div class="codex-meter">
-      <span>图鉴 <b id="codexFrac">0/30</b></span>
-      <div class="codex-track" aria-hidden="true"><i id="codexFill"></i></div>
-    </div>
-    <div class="grove" id="grove">
-      <div class="grove-sky" aria-hidden="true">
-        <div class="sky-inner">
-          <i class="sun"></i>
-          <i class="moon"></i>
-          <i class="star s1"></i><i class="star s2"></i><i class="star s3"></i><i class="star s4"></i><i class="star s5"></i><i class="star s6"></i>
-          <i class="cloud cloud-a"></i>
-          <i class="cloud cloud-b"></i>
-          <svg class="bird bird-a" viewBox="0 0 40 16"><path d="M2 12 Q10 2 20 9 Q30 2 38 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-          <svg class="bird bird-b" viewBox="0 0 40 16"><path d="M2 12 Q10 2 20 9 Q30 2 38 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-          <i class="firefly f1"></i><i class="firefly f2"></i><i class="firefly f3"></i><i class="firefly f4"></i><i class="firefly f5"></i>
+    <div class="col">
+      <button type="button" class="card week-banner" id="weekBanner" hidden>
+        <span><b>新的一周</b><span class="meta">看看上周的小岛</span></span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <section class="card" id="upcoming" hidden>
+        <h2 class="card-title">接下来 7 天</h2>
+        <ul id="upList" class="rows"></ul>
+      </section>
+      <section class="gate-strip" id="todayGate" aria-label="今天想刷手机" hidden>
+        <p><b id="todayGateWant">0</b><span>次想刷</span></p>
+        <p><b id="todayGateN">0</b><span>次关掉或转去做事</span></p>
+      </section>
+      <section class="card" aria-labelledby="daysTitle">
+        <div class="card-top">
+          <h2 class="card-title" id="daysTitle">66 天</h2>
+          <p class="meta" id="daysNote"></p>
         </div>
-      </div>
-      <div class="grove-world" id="groveWorld"></div>
+        <div class="days" id="days66"></div>
+      </section>
     </div>
-    <div class="grove-pager" id="grovePager" hidden>
-      <div class="grove-dots" id="groveDots" role="group" aria-label="选择小岛"></div>
-      <p class="grove-page-label" id="grovePageLabel" aria-live="polite"></p>
-    </div>
-  </section>
-  <section class="card">
-    <h2 class="card-title">徽章</h2>
-    <div class="badges" id="badges"></div>
-  </section>
-  <section class="metrics" aria-label="统计">
-    <div><b id="nToday">0</b><span>今天完成</span></div>
-    <div><b id="nFocus">0</b><span>专注次数</span></div>
-  </section>
-  <section class="card sync-card">
-    <h2 class="card-title">同步和提醒</h2>
-    <p id="syncLine" class="meta"></p>
-    <div id="syncLogin" hidden>
-      <label class="sr" for="syncPw">密码</label>
-      <input id="syncPw" class="sheet-input field-input" type="password" autocomplete="current-password" placeholder="密码">
-      <button type="button" id="syncGo" class="btn primary block">登录并同步</button>
-    </div>
-    <div id="syncIn" hidden>
-      <p class="meta">提醒只在过了时间还没做时发；iPhone 要先「添加到主屏幕」，从主屏幕打开再点下面的按钮。</p>
-      <div class="pair">
-        <button type="button" id="pushOn" class="btn soft">打开提醒</button>
-        <button type="button" id="syncOut" class="btn soft">退出登录</button>
-      </div>
-    </div>
-  </section>
-  <section class="card backup">
-    <h2 class="card-title">数据</h2>
-    <p class="meta">备份是一个文件。换手机时可以恢复，以前导出的备份也能用。</p>
-    <div class="pair">
-      <button type="button" id="exp" class="btn soft">备份数据</button>
-      <button type="button" id="imp" class="btn soft">恢复备份</button>
-    </div>
-    <input type="file" id="impF" accept="application/json,.json" hidden>
-  </section>
-</main>
-
-<main id="viewNotes" hidden>
-  <header class="page-head">
-    <div>
-      <h1>记录</h1>
-      <p class="sub">一天一行就够。</p>
-    </div>
-  </header>
-  <section class="card">
-    <label class="card-title" for="jWin">今天的小胜利</label>
-    <input id="jWin" class="sheet-input field-input" type="text" maxlength="200" placeholder="比如：忍住没刷，做了 1 课韩语">
-    <div class="moods" id="jMoods" role="group" aria-label="今天的心情"></div>
-    <textarea id="jText" class="sheet-input" rows="3" placeholder="想多写就写。可以把「我就是没自律」改成「这条路我还走得少」。"></textarea>
-    <div id="jPastBox" hidden>
-      <p class="kicker past-k">前几天</p>
-      <ul id="jPast"></ul>
-    </div>
-  </section>
-  <section class="notepad" aria-labelledby="padTitle">
-    <h2 class="pad-title" id="padTitle">念头</h2>
-    <p id="homeSub" class="meta pad-sub"></p>
-  <section class="card hero" id="pick">
-    <div class="hero-top" id="heroTop">
-      <p class="kicker">现在可以做这个</p>
-      <button type="button" id="pickShuffle" class="text-btn">换一件</button>
-    </div>
-    <div id="pickBody">
-      <h2 id="pickText"></h2>
-      <p id="pickMeta" class="meta"></p>
-      <button type="button" id="pickFocus" class="btn primary block">现在只做这一件</button>
-      <button type="button" id="pickSplit" class="btn soft block">拆成 5 分钟</button>
-    </div>
-    <div id="pickEmpty" hidden>
-      <p class="kicker">从一件小事开始</p>
-      <h2>还没有要做的事</h2>
-      <p class="meta">写在下面。选立刻去做，或先放进长期。</p>
-    </div>
-  </section>
-
-  <section class="card composer" id="composer">
-    <label class="sr" for="input">记下念头</label>
-    <textarea id="input" rows="1" placeholder="突然想做什么？写下来……" enterkeyhint="done"></textarea>
-    <div class="composer-more" id="composerMore" inert>
-      <div class="composer-more-inner">
-        <div class="ests" id="ests" role="group" aria-label="大概需要多久">
-          <button type="button" data-m="5" aria-pressed="false">5 分钟</button>
-          <button type="button" data-m="30" aria-pressed="false">30 分钟</button>
-          <button type="button" data-m="60" aria-pressed="false">1 小时+</button>
-        </div>
-        <div class="pair">
-          <button type="button" class="btn now" data-add="now">立刻去做</button>
-          <button type="button" class="btn long" data-add="long">长期想做</button>
-        </div>
-        <p class="caption">回车保存。选了 1 小时以上，会放进长期。</p>
-      </div>
-    </div>
-  </section>
-
-  <div class="seg" id="segs" role="tablist" aria-label="清单">
-    <button type="button" class="on" data-tab="now" role="tab" aria-selected="true">立刻去做</button>
-    <button type="button" data-tab="long" role="tab" aria-selected="false">长期想做</button>
-    <button type="button" data-tab="hist" role="tab" aria-selected="false">已完成</button>
   </div>
-  <section class="card list-card" aria-label="清单">
-    <ul id="list"></ul>
-  </section>
-  </section>
-  <section class="card">
-    <h2 class="card-title">计划</h2>
-    <div class="plan-add">
-      <input id="planText" class="sheet-input field-input" type="text" maxlength="120" placeholder="比如：组会汇报、雅思口语考试">
-      <input id="planDate" class="sheet-input field-input plan-date" type="date" aria-label="日期">
-      <button type="button" id="planAdd" class="btn soft">加上</button>
+</main>
+
+<main id="viewStats" class="view" hidden>
+  <header class="page-head">
+    <h1>进度</h1>
+    <button type="button" id="openSettings" class="round-btn" aria-label="设置">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><circle cx="16" cy="7" r="2.700" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="8" cy="17" r="2.700" fill="none" stroke="currentColor" stroke-width="2.4"/></svg>
+    </button>
+  </header>
+  <div class="cols">
+    <div class="col">
+      <button type="button" class="card vision-card" id="visionEdit">
+        <span class="kicker">想成为的我</span>
+        <span id="visionText" class="vision-text"></span>
+        <span id="visionVotes" class="meta"></span>
+      </button>
+      <section class="card week-card" id="weekCard" aria-labelledby="wkTitle">
+        <div class="card-top">
+          <h2 class="card-title" id="wkTitle">这周</h2>
+          <div class="stepper">
+            <button type="button" id="wkPrev" class="step-btn" aria-label="前一周"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.800" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            <button type="button" id="wkNext" class="step-btn" aria-label="后一周"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.800" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          </div>
+        </div>
+        <div class="island" id="island"></div>
+        <div class="week-table" id="wkTable"></div>
+        <ul class="rows wk-list" id="wkList"></ul>
+      </section>
     </div>
-  </section>
-  <section class="card list-card" aria-label="计划">
-    <ul id="planList"></ul>
-  </section>
-  <section class="card">
-    <h2 class="card-title" id="wkTitle">上周小结</h2>
-    <ul id="wkList" class="wk-list"></ul>
-    <button type="button" id="mdExport" class="btn soft block">导出 Markdown（可以贴进 Obsidian）</button>
-  </section>
+    <div class="col">
+      <section class="card">
+        <div class="card-top">
+          <h2 class="card-title">这一年</h2>
+          <p class="meta" id="heatNote"></p>
+        </div>
+        <div class="year-wrap" id="year"></div>
+      </section>
+      <section class="card">
+        <h2 class="card-title">每条路走了多少次</h2>
+        <ul id="pathList" class="path-list"></ul>
+      </section>
+      <section class="card">
+        <div class="card-top">
+          <h2 class="card-title">贴纸册</h2>
+          <p class="meta"><b id="codexFrac">0/30</b></p>
+        </div>
+        <button type="button" id="openCodex" class="album" aria-label="打开贴纸册"></button>
+      </section>
+      <section class="card evidence">
+        <div class="card-top">
+          <h2 class="card-title" id="eviTitle"></h2>
+          <button type="button" id="eviNext" class="text-btn">下一张</button>
+        </div>
+        <p id="eviBody"></p>
+        <p id="eviSrc" class="meta"></p>
+      </section>
+    </div>
+  </div>
+</main>
+
+<main id="viewNotes" class="view" hidden>
+  <header class="page-head"><h1>记录</h1></header>
+  <div class="cols">
+    <div class="col">
+      <section class="card composer" id="composer">
+        <label class="sr" for="input">记下念头</label>
+        <textarea id="input" rows="1" placeholder="突然想做什么？写下来" enterkeyhint="done"></textarea>
+        <div class="composer-more" id="composerMore" inert>
+          <div class="composer-more-inner">
+            <div class="ests" id="ests" role="group" aria-label="大概需要多久">
+              <button type="button" data-m="5" aria-pressed="false">5 分钟</button>
+              <button type="button" data-m="30" aria-pressed="false">30 分钟</button>
+              <button type="button" data-m="60" aria-pressed="false">1 小时+</button>
+            </div>
+            <div class="pair">
+              <button type="button" class="btn now" data-add="now">立刻去做</button>
+              <button type="button" class="btn soft" data-add="long">长期想做</button>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="card hero" id="pick">
+        <div class="card-top">
+          <p class="kicker">现在可以做这个</p>
+          <button type="button" id="pickShuffle" class="text-btn">换一件</button>
+        </div>
+        <h2 id="pickText"></h2>
+        <p id="pickMeta" class="meta"></p>
+        <button type="button" id="pickFocus" class="btn primary block">现在只做这一件</button>
+        <button type="button" id="pickSplit" class="btn soft block">拆成 5 分钟</button>
+      </section>
+      <div class="seg" id="segs" role="group" aria-label="清单">
+        <button type="button" class="on" data-tab="now" aria-pressed="true">立刻去做</button>
+        <button type="button" data-tab="long" aria-pressed="false">长期想做</button>
+        <button type="button" data-tab="hist" aria-pressed="false">已完成</button>
+      </div>
+      <section class="card list-card" aria-label="清单">
+        <ul id="list"></ul>
+      </section>
+    </div>
+    <div class="col">
+      <section class="card">
+        <h2 class="card-title">计划</h2>
+        <form class="plan-add" id="planForm">
+          <input id="planText" class="field-input" type="text" maxlength="120" placeholder="组会汇报、雅思口语考试" aria-label="计划">
+          <input id="planDate" class="field-input" type="date" aria-label="日期">
+          <button type="submit" class="btn soft">加上</button>
+        </form>
+        <ul id="planList" class="plan-list"></ul>
+      </section>
+      <section class="card" id="jPastBox" hidden>
+        <h2 class="card-title">前几天的小胜利</h2>
+        <ul id="jPast" class="rows"></ul>
+      </section>
+    </div>
+  </div>
 </main>
 
 <section id="gate" class="gate" role="dialog" aria-modal="true" aria-labelledby="gateApp" hidden>
@@ -282,12 +205,13 @@
       <p class="meta">今天还有这些没做，先做一件小的：</p>
       <div id="gateTodo" class="gate-todo"></div>
     </div>
-    <p id="gateNone" class="meta" hidden>今天的仪式都做完了。还是想想：现在真的要刷吗？</p>
+    <p id="gateNone" class="meta" hidden>今天的都做完了。现在真的要刷吗？</p>
     <div id="gateChoices" class="gate-choices">
       <button type="button" id="gateClose" class="btn primary block">关掉，不刷了</button>
       <button type="button" id="gatePass" class="btn soft block">就刷 10 分钟</button>
     </div>
     <div id="gateDone" hidden>
+      <div id="gateSticker"></div>
       <h3 class="gate-win">又赢了一次难的。</h3>
       <p id="gateWins" class="meta"></p>
       <p class="meta">现在可以关掉这个页面了。</p>
@@ -298,23 +222,24 @@
 
 <nav class="tabbar" aria-label="视图">
   <button type="button" data-view="home" class="on" aria-current="page">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.8 12 4l8 6.8V20a1 1 0 0 1-1 1h-5.2v-5.6h-3.6V21H5a1 1 0 0 1-1-1v-9.2Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg>
     <span>今天</span>
   </button>
   <button type="button" data-view="stats">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V11M12 19V5M19 19v-6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l5.500 7H14.800l3.700 5H5.500l3.700-5H6.500Z"/><path d="M12 15v6"/></svg>
     <span>进度</span>
   </button>
   <button type="button" data-view="notes">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.8h9.2L19 7.6V20a.8.8 0 0 1-.8.8H6a.8.8 0 0 1-.8-.8V4.6a.8.8 0 0 1 .8-.8ZM8.6 10h6.8M8.6 13.6h6.8M8.6 17.2h4.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19l1-4.500L16 4.500l3.500 3.500L9.500 18Z"/><path d="M13.500 7l3.500 3.500"/></svg>
     <span>记录</span>
   </button>
 </nav>
 
-<section id="focus" class="focus" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="fText">
+<section id="focus" class="focus" role="dialog" aria-modal="true" aria-labelledby="fText">
   <header class="focus-top">
     <button type="button" id="fExit" class="text-btn">先放下</button>
     <p id="fKicker" class="focus-kicker">专注</p>
+    <button type="button" id="fNote" class="text-btn">记一下</button>
   </header>
   <div class="focus-stage">
     <div class="grow">
@@ -327,7 +252,6 @@
     <h2 id="fText" class="f-title"></h2>
     <p id="fQuestion" class="question" hidden>继续这件，还是换一件？</p>
     <div id="timer" class="timer">25:00</div>
-    <p id="fReward" class="reward" hidden></p>
     <div id="lens" class="lens" role="group" aria-label="专注多久">
       <button type="button" data-l="5" aria-pressed="false">5 分钟</button>
       <button type="button" data-l="15" aria-pressed="false">15 分钟</button>
@@ -349,56 +273,66 @@
 
 <div id="sheet" class="sheet-root" hidden>
   <div class="backdrop" id="sheetBackdrop"></div>
-  <div class="sheet" id="sheetPanel" role="dialog" aria-modal="true"></div>
+  <div class="sheet" id="sheetPanel" role="dialog" aria-modal="true" tabindex="-1"></div>
 </div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-<svg class="ico-defs" width="0" height="0" aria-hidden="true">
-  <defs>
-    <symbol id="i-sprout" viewBox="0 0 24 24">
-      <rect x="11" y="11" width="2" height="10" rx="1" fill="currentColor"></rect>
-      <path fill="currentColor" d="M12 14C8 13.2 4.8 10.6 6 7.6 9.2 7.8 11.4 9.8 12 14z"></path>
-      <path fill="currentColor" d="M12 11c.2-4 2.6-6.6 6.2-6.4-1 3.2-3.4 5.4-6.2 6.4z"></path>
-    </symbol>
-    <symbol id="i-sapling" viewBox="0 0 24 24">
-      <path fill="currentColor" d="M12 3 15.2 8H8.8L12 3zm0 4.2L17 14H7L12 7.2z"></path>
-      <rect x="10.8" y="13.2" width="2.4" height="6.4" rx="0.7" fill="currentColor"></rect>
-    </symbol>
-    <symbol id="i-tree" viewBox="0 0 24 24">
-      <path fill="currentColor" d="M12 1.6 15.2 6.2H8.8L12 1.6zm0 3.8 5.6 6.6H6.4L12 5.4zm0 4.8 8.4 8H3.6l8.4-8z"></path>
-      <rect x="10.6" y="16.8" width="2.8" height="5" rx="0.7" fill="currentColor"></rect>
-    </symbol>
-    <symbol id="i-spark" viewBox="0 0 24 24">
-      <path fill="currentColor" d="M12 2.2 14.2 9.8 21.8 12 14.2 14.2 12 21.8 9.8 14.2 2.2 12 9.8 9.8Z"></path>
-    </symbol>
-    <symbol id="i-flame" viewBox="0 0 24 24">
-      <path fill="currentColor" d="M12 1.7c1.2 3.4 5 5.1 5 9.5 0 3.4-2.6 6-5 6s-5-2.6-5-6c0-2.4 1.2-4.1 2.5-5.8.8 1.9 2.1 2.8 3.3 2.8-.7-2.4-.6-4.8-.2-7 .1.1.4.2.8.3.2-.3.4-.5.6-.8Z"></path>
-    </symbol>
-    <symbol id="i-crown" viewBox="0 0 24 24">
-      <path fill="currentColor" d="M3 16.6 6.1 9.2 9.4 13.1 12 6.4l2.6 6.7 3.3-3.9L21 16.6H3Zm1.3 1.3h15.4v2.3H4.3v-2.3Z"></path>
-    </symbol>
-    <symbol id="i-arrow" viewBox="0 0 24 24">
-      <path fill="currentColor" d="M12 3.2 19.2 12h-4.4v8.6H9.2V12H4.8L12 3.2Z"></path>
-    </symbol>
-    <symbol id="i-check" viewBox="0 0 24 24">
-      <path fill="currentColor" fill-rule="evenodd" d="M12 2.2a9.8 9.8 0 1 0 .02 19.6A9.8 9.8 0 0 0 12 2.2Zm-1.15 12.55-3.15-3.15 1.55-1.55 1.6 1.6 3.9-3.9 1.55 1.55-5.45 5.45Z"></path>
-    </symbol>
-    <symbol id="i-timer" viewBox="0 0 24 24">
-      <circle cx="12" cy="13.2" r="6.6" fill="none" stroke="currentColor" stroke-width="2"></circle>
-      <path d="M12 13.2V8.6M9.4 3.7h5.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path>
-    </symbol>
-    <symbol id="i-timer-check" viewBox="0 0 24 24">
-      <circle cx="12" cy="12" r="7.2" fill="none" stroke="currentColor" stroke-width="2"></circle>
-      <path d="M8.3 12.2 10.8 14.7 15.8 9.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
-    </symbol>
-    <symbol id="i-ten" viewBox="0 0 24 24">
-      <text x="12" y="17" text-anchor="middle" font-size="14" font-weight="700" fill="currentColor" font-family="-apple-system,BlinkMacSystemFont,sans-serif">10</text>
-    </symbol>
-    <symbol id="i-e" viewBox="0 0 24 24">
-      <path fill="currentColor" d="M4.5 3.8h4.4v16.4H4.5V3.8Zm0 0h11.2v4.2H4.5V3.8Zm0 6.1h15v4.2h-15V9.9Zm0 6.1h11.2v4.2H4.5v-4.2Z"></path>
-    </symbol>
-  </defs>
-</svg>
+<section id="settings" class="page" role="dialog" aria-modal="true" aria-labelledby="setTitle" hidden>
+  <header class="page-top">
+    <button type="button" id="closeSettings" class="text-btn">返回</button>
+    <h2 id="setTitle">设置</h2>
+  </header>
+  <div class="page-body">
+    <section class="card">
+      <h2 class="card-title">每天的事</h2>
+      <ul id="habitList" class="habit-list"></ul>
+      <button type="button" id="habitAdd" class="btn soft block">加一件</button>
+    </section>
+    <section class="card">
+      <h2 class="card-title">同步和提醒</h2>
+      <p id="syncLine" class="meta"></p>
+      <form id="syncLogin" hidden>
+        <input type="text" name="username" autocomplete="username" value="eureka" hidden>
+        <label class="sr" for="syncPw">密码</label>
+        <input id="syncPw" class="field-input" type="password" autocomplete="current-password" placeholder="密码">
+        <button type="submit" id="syncGo" class="btn primary block">登录并同步</button>
+      </form>
+      <div id="syncIn" class="pair" hidden>
+        <button type="button" id="pushOn" class="btn soft">打开提醒</button>
+        <button type="button" id="syncOut" class="btn soft">退出登录</button>
+      </div>
+    </section>
+    <section class="card">
+      <h2 class="card-title">数据</h2>
+      <div class="pair">
+        <button type="button" id="exp" class="btn soft">备份</button>
+        <button type="button" id="imp" class="btn soft">恢复备份</button>
+      </div>
+      <button type="button" id="mdExport" class="btn soft block">导出 Markdown</button>
+      <input type="file" id="impF" accept="application/json,.json" hidden>
+    </section>
+  </div>
+</section>
+
+<section id="codex" class="page" role="dialog" aria-modal="true" aria-labelledby="codexTitle" hidden>
+  <header class="page-top">
+    <button type="button" id="closeCodex" class="text-btn">返回</button>
+    <h2 id="codexTitle">贴纸册</h2>
+    <p class="meta" id="codexNote"></p>
+  </header>
+  <div class="page-body" id="codexGrid"></div>
+</section>
+
+<div id="reveal" class="reveal" role="dialog" aria-modal="true" aria-labelledby="revealName" hidden>
+  <div class="reveal-card" id="revealCard">
+    <p class="kicker" id="revealKicker"></p>
+    <div class="reveal-art" id="revealArt"></div>
+    <h2 id="revealName"></h2>
+    <p class="meta" id="revealMeta"></p>
+    <button type="button" id="revealOk" class="btn primary block">收下</button>
+  </div>
+</div>
+
 <template id="treeTpl">
   <svg class="tree-svg" viewBox="0 0 64 80" aria-hidden="true">
     <g class="stage stage-sprout">
@@ -422,58 +356,9 @@
     </g>
   </svg>
 </template>
-<div id="codex" class="codex" hidden>
-  <header class="codex-top">
-    <button type="button" id="closeCodex" class="text-btn">返回</button>
-    <h2>树木图鉴</h2>
-    <span></span>
-  </header>
-  <p class="meta" id="codexNote"></p>
-  <div class="codex-meter codex-meter-page">
-    <span>收集 <b id="codexPageFrac">0/30</b></span>
-    <div class="codex-track" aria-hidden="true"><i id="codexPageFill"></i></div>
-  </div>
-  <div class="codex-groups" id="codexGrid"></div>
-</div>
-<div id="reveal" class="reveal" hidden>
-  <div class="reveal-card" id="revealCard">
-    <p class="reveal-kicker" id="revealKicker"></p>
-    <div class="plant-stage" id="plantStage">
-      <i class="plant-flower pf1" aria-hidden="true"></i>
-      <i class="plant-flower pf2" aria-hidden="true"></i>
-      <i class="plant-mush" aria-hidden="true"></i>
-      <div class="plant-soil" aria-hidden="true"></div>
-      <div class="plant-sprout" aria-hidden="true">
-        <svg viewBox="0 0 80 104" aria-hidden="true">
-          <path d="M40 96 V62" fill="none" stroke="#3f6b32" stroke-width="2.4" stroke-linecap="round"/>
-          <path d="M40 78 C28 74 18 64 22 54 C30 60 36 68 40 76 Z" fill="#2f8a52"/>
-          <path d="M40 70 C52 64 64 54 60 44 C50 52 44 60 40 68 Z" fill="#8fd09a"/>
-          <ellipse cx="40" cy="98" rx="14" ry="3" fill="rgba(28,22,16,.2)"/>
-        </svg>
-      </div>
-      <div class="plant-seed" aria-hidden="true"></div>
-      <div class="reveal-art" id="revealArt"></div>
-      <div class="plant-burst" id="revealBurst" aria-hidden="true"></div>
-    </div>
-    <h2 id="revealName"></h2>
-    <p class="meta" id="revealMeta"></p>
-    <button type="button" id="revealOk" class="btn primary block">收下</button>
-  </div>
-</div>
-<div id="treeCard" class="tree-card" hidden>
-  <button type="button" class="tree-card-back" id="treeCardBack" aria-label="关闭"></button>
-  <article class="tree-sheet" id="treeSheet" role="dialog" aria-modal="true" aria-labelledby="treeSheetName">
-    <div class="tree-sheet-art" id="treeSheetArt"></div>
-    <div class="tree-sheet-kicker">
-      <span class="tier" id="treeSheetTier"></span>
-      <span class="tree-style" id="treeSheetStyle"></span>
-    </div>
-    <h2 id="treeSheetName"></h2>
-    <p class="meta" id="treeSheetFrom"></p>
-    <button type="button" id="treeSheetClose" class="btn primary block">好</button>
-  </article>
-</div>
 <script src="js/trees.js"></script>
+<script src="js/stickers.js"></script>
+<script src="js/island.js"></script>
 <script src="js/app.js"></script>
 <script src="js/daily.js"></script>
 <script src="js/sync.js"></script>

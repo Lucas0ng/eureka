@@ -63,6 +63,71 @@ def test_static_allowlist(client):
     assert c.get("/sw.js").headers["cache-control"] == "no-cache"
 
 
+def test_state_have(client):
+    c, _ = client
+    c.post("/api/login", json={"password": "correct horse"})
+    c.put("/api/state", json={"baseRev": 0, "doc": {"st": {"pts": 5}}})
+    assert c.get("/api/state?have=1").json() == {"rev": 1, "same": True}
+    assert c.get("/api/state?have=0").json()["doc"]["st"]["pts"] == 5
+
+
+def test_login_renews(client):
+    c, m = client
+    c.post("/api/login", json={"password": "correct horse"})
+    assert "set-cookie" not in c.get("/api/me").headers
+    exp = str(int(m.time.time()) + 100 * 86400)
+    c.cookies.clear()
+    r = c.get("/api/me", headers={"cookie": f"{m.COOKIE}={exp}.{m._sign(exp)}"})
+    assert r.json()["loggedIn"] and m.COOKIE in r.headers["set-cookie"]
+
+
+def test_checks_on_leaving(client):
+    c, _ = client
+    body = {"day": "2026-12-14", "checks": {"h-kor": {"at": 1}}}
+    assert c.post("/api/checks", json=body).status_code == 401
+    c.post("/api/login", json={"password": "correct horse"})
+    assert c.post("/api/checks", json=body).status_code == 409      # nothing synced yet
+    c.put("/api/state", json={"baseRev": 0, "doc": {"daily": {"checks": {"2026-12-14": {"h-med": {"at": 2}}}}}})
+    assert c.post("/api/checks", json=body).json() == {"rev": 2}
+    assert c.post("/api/checks", json=body).json() == {"rev": 2}    # sent twice, saved once
+    assert set(c.get("/api/state").json()["doc"]["daily"]["checks"]["2026-12-14"]) == {"h-kor", "h-med"}
+    c.post("/api/checks", json={"day": "2026-12-14", "checks": {"h-kor": None, "h-med": None}})
+    assert c.get("/api/state").json()["doc"]["daily"]["checks"] == {}
+    assert c.post("/api/checks", json={"day": "x", "checks": {}}).status_code == 400
+
+
+def test_worker_version_follows_files(client, tmp_path, monkeypatch):
+    c, m = client
+    first = c.get("/sw.js").text
+    assert "eureka-dev" not in first and first == c.get("/sw.js").text
+    for f in ("css", "js"):
+        (tmp_path / "site" / f).mkdir(parents=True)
+    for f in ("sw.js", "index.html", "js/app.js"):
+        (tmp_path / "site" / f).write_text((m.ROOT / f).read_text())
+    monkeypatch.setattr(m, "ROOT", tmp_path / "site")
+    before = m.sw_script()
+    (tmp_path / "site/js/app.js").write_text("changed")
+    assert m.sw_script() != before
+
+
+def test_worker_caches_every_page_file(client):
+    """A script or stylesheet used by index.html but missing from sw.js would break the app offline."""
+    import re
+    _, m = client
+    page = (m.ROOT / "index.html").read_text()
+    used = set(re.findall(r'(?:src|href)="((?:js|css)/[^"]+)"', page))
+    listed = re.findall(r"^  '([^']+)'", (m.ROOT / "sw.js").read_text(), re.M)
+    assert used and used <= set(listed)
+    assert all((m.ROOT / f).is_file() for f in listed if f != "./")
+
+
+def test_unchanged_file_is_304(client):
+    c, _ = client
+    r = c.get("/js/app.js")
+    assert r.headers["cache-control"] == "no-cache"
+    assert c.get("/js/app.js", headers={"if-none-match": r.headers["etag"]}).status_code == 304
+
+
 def test_due_reminders(client):
     _, m = client
     doc = {"daily": {"habits": [
@@ -84,3 +149,36 @@ def test_due_reminders(client):
     # turned off
     doc["daily"]["settings"] = {"pushOn": False}
     assert m.due_reminders(doc, at(23, 5), set()) == []
+
+
+def test_reminders_after_midnight(client):
+    _, m = client
+    doc = {"daily": {"habits": [{"id": "h-med", "name": "冥想", "time": "23:00"}, {"id": "h-late", "name": "拉伸", "time": "00:30"}],
+                     "checks": {"2026-12-14": {"h-med": {"at": 1}}}}}
+    at = lambda d, h, mi: datetime(2026, 12, d, h, mi, tzinfo=m.TZ)
+    # 00:40 on the 15th still belongs to the 14th: meditation is done, stretching is due
+    assert [t for t, _ in m.due_reminders(doc, at(15, 0, 40), set())] == ["h:h-late"]
+    assert m.due_reminders(doc, at(14, 23, 50), set()) == []
+    # in the evening of the 15th it is a new day
+    assert [t for t, _ in m.due_reminders(doc, at(15, 23, 0), set())] == ["h:h-med"]
+
+
+def test_no_second_reminder_for_a_late_habit(client):
+    _, m = client
+    doc = {"daily": {"habits": [{"id": "h-med", "name": "冥想", "time": "23:00"}], "checks": {}}}
+    now = lambda mi: datetime(2026, 12, 14, 23, mi, tzinfo=m.TZ)
+    assert [t for t, _ in m.due_reminders(doc, now(0), set())] == ["h:h-med"]
+    assert m.due_reminders(doc, now(1), {"h:h-med"}) == []
+
+
+def test_failed_push_is_tried_again(client, monkeypatch):
+    c, m = client
+    c.post("/api/login", json={"password": "correct horse"})
+    c.put("/api/state", json={"baseRev": 0, "doc": {"daily": {"habits": [{"id": "h", "name": "x", "time": "15:00"}]}}})
+    c.post("/api/push/subscribe", json={"sub": {"endpoint": "https://push.example/1"}})
+    results = [(0, 1), (1, 0)]
+    calls = []
+    monkeypatch.setattr(m, "send_push", lambda p: (calls.append(p), results[len(calls) - 1])[1])
+    for mi in (0, 1, 2):
+        m.reminder_tick(datetime(2026, 12, 14, 15, mi, tzinfo=m.TZ))
+    assert len(calls) == 2

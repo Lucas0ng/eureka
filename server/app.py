@@ -12,6 +12,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -35,6 +36,7 @@ PUSH_CONTACT = os.environ.get("EUREKA_PUSH_CONTACT", "https://eureka.lucasai.cn"
 PUSH_ON = os.environ.get("EUREKA_PUSH", "1") == "1"
 COOKIE = "eureka_session"
 SESSION_DAYS = 180
+DAY_START = 4   # the day turns at 04:00, same rule as js/app.js
 MAX_DOC_BYTES = 4 * 1024 * 1024
 CATCH_ALL = os.environ.get("EUREKA_CATCH_ALL", "22:30")   # one evening reminder for anything still open
 
@@ -92,6 +94,18 @@ def make_token() -> str:
     return exp + "." + _sign(exp)
 
 
+def _set_cookie(req: Request, resp: Response) -> None:
+    resp.set_cookie(COOKIE, make_token(), max_age=SESSION_DAYS * 86400, httponly=True,
+                    secure=req.headers.get("x-forwarded-proto", req.url.scheme) == "https", samesite="lax", path="/")
+
+
+def renew_login(req: Request, resp: Response) -> None:
+    """Someone who keeps using the app never gets signed out: refresh the cookie once it is a month old."""
+    token = req.cookies.get(COOKIE)
+    if token_ok(token) and int(token.split(".", 1)[0]) - time.time() < (SESSION_DAYS - 30) * 86400:
+        _set_cookie(req, resp)
+
+
 def token_ok(token: str | None) -> bool:
     if not token or not SECRET or "." not in token:
         return False
@@ -146,18 +160,19 @@ def vapid_public_key() -> str:
     return pub.read_text().strip()
 
 
-def send_push(payload: dict) -> int:
-    """Send to every saved subscription; drop ones the push service says are gone."""
+def send_push(payload: dict) -> tuple[int, int]:
+    """Send to every saved subscription; drop ones the push service says are gone.
+    Returns (delivered, failed for now)."""
     from pywebpush import WebPushException, webpush
     priv, _ = _vapid_paths()
     vapid_public_key()
     with closing(db()) as con:
         subs = con.execute("SELECT endpoint, sub FROM push_subs").fetchall()
-    sent = 0
+    sent = failed = 0
     for endpoint, sub in subs:
         try:
             webpush(json.loads(sub), json.dumps(payload, ensure_ascii=False), vapid_private_key=str(priv),
-                    vapid_claims={"sub": PUSH_CONTACT}, ttl=3600)
+                    vapid_claims={"sub": PUSH_CONTACT}, ttl=3600, timeout=10)
             sent += 1
         except WebPushException as e:
             code = getattr(e.response, "status_code", None)
@@ -165,10 +180,12 @@ def send_push(payload: dict) -> int:
                 with _db_lock, closing(db()) as con, con:
                     con.execute("DELETE FROM push_subs WHERE endpoint = ?", (endpoint,))
             else:
+                failed += 1
                 log.warning("push failed: %s", e)
         except Exception as e:  # network trouble must not stop the scheduler
+            failed += 1
             log.warning("push failed: %s", e)
-    return sent
+    return sent, failed
 
 
 def day_key(d: datetime) -> str:
@@ -176,49 +193,51 @@ def day_key(d: datetime) -> str:
 
 
 def _mins(hhmm: str) -> int | None:
+    """Minutes into the day; a time before DAY_START belongs to the end of the day."""
     try:
         h, m = hhmm.split(":")
         v = int(h) * 60 + int(m)
-        return v if 0 <= v < 24 * 60 else None
     except (ValueError, AttributeError):
         return None
+    if not 0 <= v < 24 * 60:
+        return None
+    return v + 24 * 60 if v < DAY_START * 60 else v
 
 
 def due_reminders(doc: dict, now: datetime, already: set[str]) -> list[tuple[str, dict]]:
     """Which reminders to send now. Each habit once, only after its time and only if not done today;
-    plus one catch-all in the evening for habits whose time has passed and are still open."""
+    plus one in the evening for the habits whose time had passed by then and that are still open.
+    Nothing is sent more than two hours late."""
     daily = doc.get("daily") or {}
     if not (daily.get("settings") or {}).get("pushOn", True):
         return []
-    habits = [h for h in daily.get("habits") or [] if isinstance(h, dict) and not h.get("archived")]
-    today = day_key(now)
-    done = (daily.get("checks") or {}).get(today) or {}
-    now_m = now.hour * 60 + now.minute
-    out: list[tuple[str, dict]] = []
-    open_past = []
-    for h in habits:
-        hid = str(h.get("id"))
-        t = _mins(h.get("time") or "")
-        if t is None or hid in done or not h.get("remind", True):
+    done = (daily.get("checks") or {}).get(day_key(now - timedelta(hours=DAY_START))) or {}
+    now_m = _mins(f"{now.hour}:{now.minute}")
+    open_now = []
+    for h in daily.get("habits") or []:
+        if not isinstance(h, dict) or h.get("archived") or not h.get("remind", True) or str(h.get("id")) in done:
             continue
-        if now_m >= t:
-            open_past.append(h)
-            # Late-starting server or a long sleep: don't fire a reminder hours after its time.
-            if now_m - t <= 120 and ("h:" + hid) not in already:
-                body = "最小版本就够：" + (h.get("min") or "做一点点") + "。今天任何时候做完都算。"
-                out.append(("h:" + hid, {"title": (h.get("name") or "今天的仪式") + " 还没做", "body": body, "tag": "eureka-" + hid, "url": "/"}))
+        t = _mins(h.get("time") or "")
+        if t is not None and t <= now_m:
+            open_now.append((t, h))
+    out: list[tuple[str, dict]] = []
+    for t, h in open_now:
+        tag = "h:" + str(h.get("id"))
+        if now_m - t <= 120 and tag not in already:
+            out.append((tag, {"title": (h.get("name") or "今天的事") + " 还没做", "body": h.get("min") or "", "tag": "eureka-" + str(h.get("id")), "url": "/"}))
     ca = _mins(CATCH_ALL)
-    if ca is not None and now_m >= ca and "all" not in already:
-        left = [h for h in open_past if ("h:" + str(h.get("id"))) not in {t for t, _ in out}]
+    if ca is not None and 0 <= now_m - ca <= 120 and "all" not in already:
+        fresh = {tag for tag, _ in out}
+        left = [h for t, h in open_now if t <= ca and "h:" + str(h.get("id")) not in fresh]
         if left:
             names = "、".join(h.get("name") or "" for h in left)
-            out.append(("all", {"title": "今天还剩 " + str(len(left)) + " 件", "body": names + "。太晚了就只做最小版本，也算今天走了这条路。", "tag": "eureka-all", "url": "/"}))
+            out.append(("all", {"title": "今天还剩 " + str(len(left)) + " 件", "body": names + "。只做最小版本也算。", "tag": "eureka-all", "url": "/"}))
     return out
 
 
 def reminder_tick(now: datetime | None = None) -> int:
     now = now or datetime.now(TZ)
-    today = day_key(now)
+    today = day_key(now - timedelta(hours=DAY_START))
     with closing(db()) as con:
         if not con.execute("SELECT 1 FROM push_subs LIMIT 1").fetchone():
             return 0
@@ -226,9 +245,11 @@ def reminder_tick(now: datetime | None = None) -> int:
     _, doc = read_state()
     n = 0
     for tag, payload in due_reminders(doc, now, already):
-        with _db_lock, closing(db()) as con, con:
-            con.execute("INSERT OR IGNORE INTO push_sent (day, tag) VALUES (?, ?)", (today, tag))
-        n += send_push(payload)
+        sent, failed = send_push(payload)
+        n += sent
+        if sent or not failed:   # otherwise the next minute tries again
+            with _db_lock, closing(db()) as con, con:
+                con.execute("INSERT OR IGNORE INTO push_sent (day, tag) VALUES (?, ?)", (today, tag))
     with _db_lock, closing(db()) as con, con:
         con.execute("DELETE FROM push_sent WHERE day < ?", (day_key(now - timedelta(days=7)),))
     return n
@@ -297,7 +318,8 @@ def health():
 
 
 @app.get("/api/me")
-def me(req: Request):
+def me(req: Request, resp: Response):
+    renew_login(req, resp)
     return {"loggedIn": token_ok(req.cookies.get(COOKIE)), "loginEnabled": bool(PASSWORD and len(SECRET) >= 32)}
 
 
@@ -314,8 +336,7 @@ async def login(req: Request):
         _fails.setdefault(ip, []).append(time.time())
         raise HTTPException(401, "密码不对")
     resp = JSONResponse({"ok": True})
-    resp.set_cookie(COOKIE, make_token(), max_age=SESSION_DAYS * 86400, httponly=True,
-                    secure=req.headers.get("x-forwarded-proto", req.url.scheme) == "https", samesite="lax", path="/")
+    _set_cookie(req, resp)
     return resp
 
 
@@ -327,9 +348,13 @@ def logout():
 
 
 @app.get("/api/state")
-def get_state(req: Request):
+def get_state(req: Request, resp: Response, have: int = -1):
+    """have: the version the device already holds; if nothing changed since, the document is not sent again."""
     require_login(req)
+    renew_login(req, resp)
     rev, doc = read_state()
+    if rev == have:
+        return {"rev": rev, "same": True}
     return {"rev": rev, "doc": doc}
 
 
@@ -346,6 +371,38 @@ async def put_state(req: Request):
         cur, cur_doc = read_state()
         return JSONResponse({"error": "conflict", "rev": cur, "doc": cur_doc}, status_code=409)
     return {"rev": rev}
+
+
+@app.post("/api/checks")
+async def post_checks(req: Request):
+    """A few check-ins of one day, sent as the app is being closed: {day, checks: {habit: record | null}}.
+    The full sync that follows later brings the same records and finds them already here."""
+    require_login(req)
+    data = await read_json(req)
+    day, checks = data.get("day"), data.get("checks")
+    if not isinstance(day, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) or not isinstance(checks, dict) or len(checks) > 50:
+        raise HTTPException(400, "格式不对")
+    for _ in range(5):
+        rev, doc = read_state()
+        if rev == 0:
+            raise HTTPException(409, "还没有同步过")
+        days = doc.setdefault("daily", {}).setdefault("checks", {})
+        today = dict(days.get(day) or {})
+        for hid, rec in checks.items():
+            if isinstance(rec, dict):
+                today[hid] = rec
+            else:
+                today.pop(hid, None)
+        if today == (days.get(day) or {}):
+            return {"rev": rev}
+        if today:
+            days[day] = today
+        else:
+            days.pop(day, None)
+        new = write_state(rev, doc)
+        if new is not None:
+            return {"rev": new}
+    raise HTTPException(409, "稍后再试")
 
 
 @app.get("/api/push/key")
@@ -369,12 +426,24 @@ async def push_subscribe(req: Request):
 @app.post("/api/push/test")
 async def push_test(req: Request):
     require_login(req)
-    n = await asyncio.to_thread(send_push, {"title": "Eureka", "body": "提醒已经打开。到点还没做，才会提醒你。", "tag": "eureka-test", "url": "/"})
-    return {"sent": n}
+    sent, _ = await asyncio.to_thread(send_push, {"title": "Eureka", "body": "提醒打开了。到点还没做才会提醒你。", "tag": "eureka-test", "url": "/"})
+    return {"sent": sent}
+
+
+def _etag(target: Path) -> str:
+    st = target.stat()
+    return f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+
+
+def sw_script() -> str:
+    """sw.js with a cache name made from the files it caches: a changed file is a new version by itself."""
+    files = [ROOT / f for f in STATIC_FILES] + [p for d in ("css", "js") for p in (ROOT / d).rglob("*")]
+    sig = "|".join(f"{p.relative_to(ROOT)}{_etag(p)}" for p in sorted(files) if p.is_file())
+    return (ROOT / "sw.js").read_text().replace("eureka-dev", "eureka-" + hashlib.sha256(sig.encode()).hexdigest()[:12])
 
 
 @app.get("/{path:path}")
-def static(path: str):
+def static(path: str, req: Request):
     path = path or "index.html"
     parts = Path(path).parts
     ok = (len(parts) == 1 and parts[0] in STATIC_FILES) or (len(parts) >= 2 and parts[0] in STATIC_DIRS)
@@ -384,7 +453,10 @@ def static(path: str):
             target = ROOT / "index.html"
         else:
             raise HTTPException(404, "没有这个文件")
-    headers = {"Cache-Control": "no-cache"} if target.name in ("index.html", "sw.js") else {}
+    # Always ask the server whether a file changed; unchanged ones cost only the question.
     if target.name == "sw.js":
-        headers["Service-Worker-Allowed"] = "/"
+        return Response(sw_script(), media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+    headers = {"Cache-Control": "no-cache", "ETag": _etag(target)}
+    if headers["ETag"] in (req.headers.get("if-none-match") or ""):
+        return Response(status_code=304, headers=headers)
     return FileResponse(target, headers=headers)
